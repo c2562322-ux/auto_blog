@@ -1,45 +1,60 @@
+import { useState } from 'react';
+import { Layout } from './components/Layout';
+import { StatCard } from './components/StatCard';
+
+const PAGE_TITLES: Record<string, string> = {
+  dashboard: '대시보드',
+  generator: '글 생성',
+  hospitals: '병원 관리',
+  topics: '주제 관리',
+  examples: '학습 글',
+  history: '히스토리',
+  publish: '발행 관리',
+  backup: '데이터 백업',
+};
+
 function App() {
+  const [currentPage, setCurrentPage] = useState('dashboard');
+
+  const renderPage = () => {
+    switch (currentPage) {
+      case 'dashboard':
+        return (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <StatCard title="전체 병원 수" value="2" description="초기 샘플 병원 수" />
+              <StatCard title="생성된 글" value="0" description="로컬 스토리지 기준" />
+              <StatCard title="발행 대기" value="0" description="업로드 전 상태" />
+            </div>
+            <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm min-h-[300px] flex items-center justify-center text-slate-400">
+              <p>대시보드 콘텐츠 영역 (추후 히스토리 및 목록 렌더링 예정)</p>
+            </div>
+          </div>
+        );
+      default:
+        // 선택된 페이지의 Placeholder 렌더링
+        return (
+          <div className="bg-white p-8 rounded-xl border border-slate-200 shadow-sm min-h-[400px] flex flex-col items-center justify-center text-center">
+            <h3 className="text-xl font-semibold text-slate-700 mb-2">
+              {PAGE_TITLES[currentPage]}
+            </h3>
+            <p className="text-slate-500">
+              기능 구현을 위한 빈 페이지(Placeholder)입니다.
+            </p>
+          </div>
+        );
+    }
+  };
+
   return (
-    <main className="min-h-screen bg-slate-100 p-8">
-      <section className="mx-auto max-w-5xl rounded-2xl bg-white p-8 shadow-sm">
-        <p className="mb-2 text-sm font-medium text-blue-600">
-          Auto Blog Writer
-        </p>
-
-        <h1 className="text-3xl font-bold text-slate-900">
-          블로그 글 자동 작성 프로그램
-        </h1>
-
-        <p className="mt-4 text-slate-600">
-          키워드, 거래처 정보, 작성 기준을 입력하면 AI 원고를 생성하고
-          관리하는 내부 업무용 프로그램입니다.
-        </p>
-
-        <div className="mt-8 grid gap-4 md:grid-cols-3">
-          <div className="rounded-xl border border-slate-200 p-5">
-            <h2 className="font-semibold text-slate-900">키워드 입력</h2>
-            <p className="mt-2 text-sm text-slate-500">
-              메인 키워드와 보조 키워드를 관리합니다.
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 p-5">
-            <h2 className="font-semibold text-slate-900">AI 원고 생성</h2>
-            <p className="mt-2 text-sm text-slate-500">
-              프롬프트 기준에 맞춰 초안을 생성합니다.
-            </p>
-          </div>
-
-          <div className="rounded-xl border border-slate-200 p-5">
-            <h2 className="font-semibold text-slate-900">검수 및 저장</h2>
-            <p className="mt-2 text-sm text-slate-500">
-              금칙어, 글자 수, 키워드 횟수를 확인합니다.
-            </p>
-          </div>
-        </div>
-      </section>
-    </main>
-  )
+    <Layout
+      currentPage={currentPage}
+      onNavigate={setCurrentPage}
+      pageTitle={PAGE_TITLES[currentPage] || '페이지'}
+    >
+      {renderPage()}
+    </Layout>
+  );
 }
 
-export default App
+export default App;
