@@ -14,7 +14,7 @@ export function GeneratorPage() {
     pattern: 'info',
     keywords: [],
     topic: '',
-    targetLength: 'medium',
+    targetLength: '',
     promptTemplateId: '',
     writingTone: '',
     useQuote: false,
@@ -119,7 +119,7 @@ export function GeneratorPage() {
       pattern: post.pattern,
       keywords: post.keywords,
       topic: post.topic || '',
-      targetLength: post.targetLength || 'medium',
+      targetLength: post.targetLength || '',
       promptTemplateId: post.promptTemplateId || '',
       writingTone: post.writingTone || '',
       useQuote: post.useQuote || false,
@@ -182,15 +182,17 @@ export function GeneratorPage() {
           
           <div className="space-y-2">
             <label className="block text-sm font-medium text-slate-700">목표 글자수 (선택)</label>
-            <select 
+            <input 
+              type="number"
               className="w-full p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none"
-              value={input.targetLength}
-              onChange={e => setInput({...input, targetLength: e.target.value})}
-            >
-              <option value="short">짧게 (약 600자)</option>
-              <option value="medium">기본 (약 900자)</option>
-              <option value="long">길게 (약 1200자)</option>
-            </select>
+              placeholder="예: 1500"
+              value={input.targetLength || ''}
+              min={0}
+              onChange={e => {
+                const val = e.target.value;
+                setInput({...input, targetLength: val === '' ? '' : Number(val)});
+              }}
+            />
           </div>
           
           <div className="space-y-2">

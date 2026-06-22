@@ -53,7 +53,7 @@ export interface GeneratedPost {
   topic?: string;
   pattern: 'info' | 'doctor';
   keywords: string[];
-  targetLength?: string;
+  targetLength?: string | number;
   writingTone?: string;
   useQuote?: boolean;
   extraPrompt?: string;
@@ -76,7 +76,7 @@ export interface GenerationInput {
   pattern: 'info' | 'doctor';
   keywords: string[];
   topic?: string;
-  targetLength?: string;
+  targetLength?: string | number;
   promptTemplateId?: string;
   writingTone?: string;
   useQuote?: boolean;

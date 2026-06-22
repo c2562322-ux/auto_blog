@@ -99,11 +99,11 @@ export function generateMockPost(
   }
 
   let content = '';
-  const title = input.topic ? `[${hospital.name}] ${input.topic}` : `[${hospital.name}] ${input.keywords[0] || '안내'}`;
+  let title = input.topic ? `[${hospital.name}] ${input.topic}` : `[${hospital.name}] ${input.keywords[0] || '안내'}`;
 
-  // 1) 인용구
+  // 1) 인용구 - 제목 앞에 적용
   if (input.useQuote) {
-    content += `> ${title}\n> 건강한 일상을 위해 올바른 정보를 전달합니다.\n\n`;
+    title = `인용구) ${title}`;
   }
 
   // 2) 도입부 패턴 분기
@@ -130,12 +130,25 @@ export function generateMockPost(
 
   // 5) 본문 분량 분기 (targetLength에 따른 단락 수 조절)
   let paragraphs = 3;
-  if (input.targetLength === 'short') paragraphs = 2;
-  else if (input.targetLength === 'medium') paragraphs = 4;
-  else if (input.targetLength === 'long') paragraphs = 6;
+  if (typeof input.targetLength === 'number' || (typeof input.targetLength === 'string' && !isNaN(Number(input.targetLength)))) {
+    const targetNum = Number(input.targetLength);
+    if (targetNum > 0) {
+      paragraphs = Math.max(1, Math.round(targetNum / 300));
+    }
+  } else if (input.targetLength === 'short') {
+    paragraphs = 2;
+  } else if (input.targetLength === 'medium') {
+    paragraphs = 4;
+  } else if (input.targetLength === 'long') {
+    paragraphs = 6;
+  }
 
   for (let i = 0; i < paragraphs; i++) {
-    content += `[본문 상세 내용 ${i + 1}]\n`;
+    if (input.useQuote) {
+      content += `인용구) [본문 상세 내용 ${i + 1}]\n`;
+    } else {
+      content += `[본문 상세 내용 ${i + 1}]\n`;
+    }
     content += `병원의 주요 치료법인 '${hospital.treatments.split('\n')[0] || '전문 치료'}'와 연관 지어 환자분들께 꼭 필요한 정보를 제공합니다. `;
     content += `증상이 의심될 경우 지체 없이 전문의의 정확한 진단과 상담을 받는 것이 매우 중요합니다. `;
     content += `인터넷의 불분명한 정보로 자가 진단하기보다는, 병원에 내원하셔서 본인에게 알맞은 맞춤형 관리를 시작해보세요.\n\n`;
@@ -146,16 +159,7 @@ export function generateMockPost(
     content += `[추가 프롬프트 반영 사항: ${input.extraPrompt}]\n\n`;
   }
 
-  // 7) 병원 정보 하단 고정
-  content += `--- \n`;
-  content += `[진료 안내]\n`;
-  content += `- 진료과목: ${hospital.specialty}\n`;
-  content += `- 진료시간: ${hospital.hours || '병원 문의'}\n`;
-  content += `- 오시는길: ${hospital.location || '병원 문의'}\n`;
-  content += `- 예약문의: ${hospital.phone || '병원 문의'}\n`;
-  if (hospital.fixedRules) {
-    content += `\n[원내 고정 원칙]\n${hospital.fixedRules}\n`;
-  }
+  // 7) 병원 정보 하단 고정 제거 (원고 내부의 안내 블록 제거 요건 반영)
 
   // 8) 금지 표현 필터링
   let filteredContent = content;
