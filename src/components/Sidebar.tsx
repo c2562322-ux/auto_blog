@@ -8,11 +8,9 @@ const MENU_ITEMS = [
   { id: 'generator', label: '글 생성' },
   { id: 'hospitals', label: '병원 관리' },
   { id: 'prompts', label: '프롬프트 관리' },
-  { id: 'topics', label: '주제 관리' },
   { id: 'examples', label: '학습 글' },
   { id: 'history', label: '히스토리' },
   { id: 'publish', label: '발행 관리' },
-  { id: 'backup', label: '데이터 백업' },
 ];
 
 export function Sidebar({ currentPage, onNavigate }: SidebarProps) {

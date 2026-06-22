@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { storage } from '../lib/storage';
+import * as hospitalApi from '../lib/hospitalApi';
 import type { Hospital } from '../types';
 
 const INITIAL_FORM_STATE = {
@@ -17,14 +17,26 @@ export function HospitalsPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [formData, setFormData] = useState(INITIAL_FORM_STATE);
   const [doctorNameInput, setDoctorNameInput] = useState('');
+  
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
     loadHospitals();
   }, []);
 
-  const loadHospitals = () => {
-    const data = storage.getHospitals();
-    setHospitals(data);
+  const loadHospitals = async () => {
+    setIsLoading(true);
+    setErrorMsg('');
+    try {
+      const data = await hospitalApi.getHospitals();
+      setHospitals(data);
+    } catch (err: any) {
+      setErrorMsg(err.message || '병원 목록을 불러오지 못했습니다.');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleSelect = (hospital: Hospital) => {
@@ -63,50 +75,44 @@ export function HospitalsPage() {
     setFormData({ ...formData, doctorNames: formData.doctorNames.filter(d => d !== name) });
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!formData.name.trim() || !formData.specialty.trim() || formData.doctorNames.length === 0 || 
         !formData.treatments.trim() || !formData.fixedRules.trim() || !formData.forbiddenWords.trim()) {
       alert('필수 항목을 모두 입력해주세요.\n(병원명, 진료과목, 원장명 최소 1명, 치료법/진료 정보, 작성 조건, 금지 표현)');
       return;
     }
 
-    const now = new Date().toISOString();
-    let updatedList = [...hospitals];
-
-    if (selectedId) {
-      // Update existing
-      const index = updatedList.findIndex(h => h.id === selectedId);
-      if (index >= 0) {
-        updatedList[index] = {
-          ...updatedList[index],
-          ...formData,
-          updatedAt: now,
-        };
+    setIsSubmitting(true);
+    try {
+      if (selectedId) {
+        await hospitalApi.updateHospital(selectedId, formData);
+        alert('수정되었습니다.');
+      } else {
+        const newHospital = await hospitalApi.createHospital(formData);
+        setSelectedId(newHospital.id);
+        alert('등록되었습니다.');
       }
-    } else {
-      // Create new
-      const newHospital: Hospital = {
-        id: 'h_' + Date.now().toString(36) + Math.random().toString(36).substr(2, 5),
-        ...formData,
-        createdAt: now,
-        updatedAt: now,
-      };
-      updatedList.push(newHospital);
-      setSelectedId(newHospital.id);
+      await loadHospitals();
+    } catch (err: any) {
+      alert(err.message || '저장 중 오류가 발생했습니다.');
+    } finally {
+      setIsSubmitting(false);
     }
-
-    storage.setHospitals(updatedList);
-    setHospitals(updatedList);
-    alert('저장되었습니다.');
   };
 
-  const handleDelete = () => {
+  const handleDelete = async () => {
     if (!selectedId) return;
     if (confirm('정말로 이 병원을 삭제하시겠습니까?\n(등록된 생성글/학습글은 자동으로 삭제되지 않습니다)')) {
-      const updatedList = hospitals.filter(h => h.id !== selectedId);
-      storage.setHospitals(updatedList);
-      setHospitals(updatedList);
-      handleCreateNew();
+      setIsSubmitting(true);
+      try {
+        await hospitalApi.deleteHospital(selectedId);
+        handleCreateNew();
+        await loadHospitals();
+      } catch (err: any) {
+        alert(err.message || '삭제 중 오류가 발생했습니다.');
+      } finally {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -126,7 +132,15 @@ export function HospitalsPage() {
           </div>
           
           <div className="space-y-3 max-h-[600px] overflow-y-auto pr-1">
-            {hospitals.length === 0 ? (
+            {isLoading ? (
+              <div className="p-4 text-center text-slate-500 bg-slate-50 rounded-lg">
+                불러오는 중...
+              </div>
+            ) : errorMsg ? (
+              <div className="p-4 text-center text-red-500 bg-red-50 rounded-lg border border-dashed border-red-200">
+                {errorMsg}
+              </div>
+            ) : hospitals.length === 0 ? (
               <div className="p-4 text-center text-slate-500 bg-slate-50 rounded-lg border border-dashed border-slate-300">
                 등록된 병원이 없습니다.
               </div>
@@ -169,7 +183,8 @@ export function HospitalsPage() {
             {selectedId && (
               <button 
                 onClick={handleDelete}
-                className="px-3 py-1.5 border border-red-200 text-red-600 hover:bg-red-50 font-medium text-sm rounded transition-colors"
+                disabled={isSubmitting}
+                className="px-3 py-1.5 border border-red-200 text-red-600 hover:bg-red-50 font-medium text-sm rounded transition-colors disabled:opacity-50"
               >
                 삭제
               </button>
@@ -253,9 +268,10 @@ export function HospitalsPage() {
           <div className="mt-8 flex justify-end">
             <button 
               onClick={handleSave}
-              className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-sm transition-colors"
+              disabled={isSubmitting}
+              className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-sm transition-colors disabled:opacity-50"
             >
-              {selectedId ? '수정 내용 저장' : '새 병원 등록'}
+              {isSubmitting ? '처리 중...' : (selectedId ? '수정 내용 저장' : '새 병원 등록')}
             </button>
           </div>
         </div>
