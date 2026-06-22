@@ -14,11 +14,7 @@ const INITIAL_HOSPITALS: Hospital[] = [
     id: 'h_1',
     name: '다나연합내과',
     specialty: '내과',
-    location: '서울 강남구',
-    phone: '02-1234-5678',
-    hours: '평일 09:00 - 18:00',
-    doctorName: '김다나',
-    memo: '당뇨/고혈압 전문 클리닉 운영 중',
+    doctorNames: ['김다나'],
     treatments: '고혈압, 당뇨병, 고지혈증 등 만성질환 관리\n위/대장 내시경 검사\n수액 치료',
     fixedRules: '반드시 원장 직접 진료 강조할 것. 넓은 주차장 완비 안내 필수.',
     forbiddenWords: '완치, 100% 보장, 무조건',
@@ -29,11 +25,7 @@ const INITIAL_HOSPITALS: Hospital[] = [
     id: 'h_2',
     name: '센트럴안과',
     specialty: '안과',
-    location: '서울 서초구',
-    phone: '02-8765-4321',
-    hours: '평일 09:30 - 18:30',
-    doctorName: '박중앙',
-    memo: '백내장 및 노안 수술 특화, 최근 리모델링',
+    doctorNames: ['박중앙', '이센트'],
     treatments: '백내장 수술\n노안 교정\n안구건조증 레이저 치료',
     fixedRules: '최신 장비(2023년형) 도입 강조. 대학병원급 진료 시스템 명시.',
     forbiddenWords: '부작용 없음, 최고, 최초',
@@ -97,6 +89,7 @@ export const storage = {
     // 마이그레이션 로직
     return data.map((h) => ({
       ...h,
+      doctorNames: h.doctorNames ?? (h.doctorName ? [h.doctorName] : []),
       treatments: h.treatments ?? h.memo ?? '',
       updatedAt: h.updatedAt ?? h.createdAt ?? new Date().toISOString(),
     }));

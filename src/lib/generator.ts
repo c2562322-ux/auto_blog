@@ -55,7 +55,10 @@ export function buildGenerationContext(
     systemInstruction += `[병원 정보]\n`;
     systemInstruction += `- 병원명: ${hospital.name}\n`;
     systemInstruction += `- 진료과목: ${hospital.specialty}\n`;
-    systemInstruction += `- 원장명: ${hospital.doctorName}\n`;
+    const doctorNameText = hospital.doctorNames && hospital.doctorNames.length > 0
+      ? hospital.doctorNames.join(', ')
+      : (hospital.doctorName || '');
+    systemInstruction += `- 원장명: ${doctorNameText}\n`;
     systemInstruction += `- 주요 치료법/특이사항: ${hospital.treatments}\n`;
     systemInstruction += `- 고정 조건: ${hospital.fixedRules}\n`;
     systemInstruction += `- 금지 표현: ${hospital.forbiddenWords}\n\n`;
@@ -107,8 +110,12 @@ export function generateMockPost(
   }
 
   // 2) 도입부 패턴 분기
-  if (input.pattern === 'doctor' && hospital.doctorName) {
-    content += `안녕하세요. ${hospital.name}의 ${hospital.doctorName} 원장입니다.\n`;
+  const doctorNameText = hospital.doctorNames && hospital.doctorNames.length > 0
+    ? hospital.doctorNames.join(', ')
+    : (hospital.doctorName || '');
+
+  if (input.pattern === 'doctor' && doctorNameText) {
+    content += `안녕하세요. ${hospital.name}의 ${doctorNameText} 원장입니다.\n`;
     content += `오늘은 여러분이 궁금해하시는 ${input.keywords[0] || '주제'}에 대해 제가 직접 자세히 설명해 드리겠습니다.\n\n`;
   } else {
     content += `${hospital.name}에서 알려드리는 유용한 의학 정보입니다.\n`;

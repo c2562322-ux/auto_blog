@@ -2,23 +2,20 @@ import { useState, useEffect } from 'react';
 import { storage } from '../lib/storage';
 import type { Hospital } from '../types';
 
-const INITIAL_FORM_STATE: Omit<Hospital, 'id' | 'createdAt' | 'updatedAt'> = {
+const INITIAL_FORM_STATE = {
   name: '',
   specialty: '',
-  doctorName: '',
+  doctorNames: [] as string[],
   treatments: '',
   fixedRules: '',
   forbiddenWords: '',
-  location: '',
-  phone: '',
-  hours: '',
-  memo: '',
 };
 
 export function HospitalsPage() {
   const [hospitals, setHospitals] = useState<Hospital[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [formData, setFormData] = useState(INITIAL_FORM_STATE);
+  const [doctorNameInput, setDoctorNameInput] = useState('');
 
   useEffect(() => {
     loadHospitals();
@@ -34,30 +31,40 @@ export function HospitalsPage() {
     setFormData({
       name: hospital.name,
       specialty: hospital.specialty,
-      doctorName: hospital.doctorName,
+      doctorNames: hospital.doctorNames || (hospital.doctorName ? [hospital.doctorName] : []),
       treatments: hospital.treatments || '',
       fixedRules: hospital.fixedRules || '',
       forbiddenWords: hospital.forbiddenWords || '',
-      location: hospital.location || '',
-      phone: hospital.phone || '',
-      hours: hospital.hours || '',
-      memo: hospital.memo || '',
     });
+    setDoctorNameInput('');
   };
 
   const handleCreateNew = () => {
     setSelectedId(null);
     setFormData(INITIAL_FORM_STATE);
+    setDoctorNameInput('');
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
   };
 
+  const handleAddDoctor = () => {
+    const name = doctorNameInput.trim();
+    if (name && !formData.doctorNames.includes(name)) {
+      setFormData({ ...formData, doctorNames: [...formData.doctorNames, name] });
+    }
+    setDoctorNameInput('');
+  };
+
+  const handleRemoveDoctor = (name: string) => {
+    setFormData({ ...formData, doctorNames: formData.doctorNames.filter(d => d !== name) });
+  };
+
   const handleSave = () => {
-    if (!formData.name.trim() || !formData.specialty.trim() || !formData.doctorName.trim() || 
+    if (!formData.name.trim() || !formData.specialty.trim() || formData.doctorNames.length === 0 || 
         !formData.treatments.trim() || !formData.fixedRules.trim() || !formData.forbiddenWords.trim()) {
-      alert('필수 항목을 모두 입력해주세요.\n(병원명, 진료과목, 원장명, 치료법/진료 정보, 작성 조건, 금지 표현)');
+      alert('필수 항목을 모두 입력해주세요.\n(병원명, 진료과목, 원장명 최소 1명, 치료법/진료 정보, 작성 조건, 금지 표현)');
       return;
     }
 
@@ -140,9 +147,8 @@ export function HospitalsPage() {
                       {hospital.specialty}
                     </span>
                   </div>
-                  <p className="text-sm text-slate-600">원장: {hospital.doctorName}</p>
-                  <p className="text-xs text-slate-400 mt-1 truncate">
-                    {hospital.location || '위치 정보 없음'}
+                  <p className="text-sm text-slate-600">
+                    원장: {(hospital.doctorNames && hospital.doctorNames.length > 0) ? hospital.doctorNames.join(', ') : (hospital.doctorName || '미등록')}
                   </p>
                 </div>
               ))
@@ -177,21 +183,42 @@ export function HospitalsPage() {
               <label className="block text-sm font-medium text-slate-700">진료과목 <span className="text-red-500">*</span></label>
               <input name="specialty" value={formData.specialty} onChange={handleChange} className="w-full p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none" placeholder="예: 내과, 안과" />
             </div>
-            <div className="space-y-2">
-              <label className="block text-sm font-medium text-slate-700">원장명 <span className="text-red-500">*</span></label>
-              <input name="doctorName" value={formData.doctorName} onChange={handleChange} className="w-full p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none" placeholder="예: 김다나" />
-            </div>
-            <div className="space-y-2">
-              <label className="block text-sm font-medium text-slate-700">지역 (선택)</label>
-              <input name="location" value={formData.location} onChange={handleChange} className="w-full p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none" placeholder="예: 서울 강남구" />
-            </div>
-            <div className="space-y-2">
-              <label className="block text-sm font-medium text-slate-700">전화번호 (선택)</label>
-              <input name="phone" value={formData.phone} onChange={handleChange} className="w-full p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none" placeholder="예: 02-1234-5678" />
-            </div>
-            <div className="space-y-2">
-              <label className="block text-sm font-medium text-slate-700">운영시간 (선택)</label>
-              <input name="hours" value={formData.hours} onChange={handleChange} className="w-full p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none" placeholder="예: 평일 09:00 - 18:00" />
+            
+            <div className="space-y-2 md:col-span-2">
+              <label className="block text-sm font-medium text-slate-700">원장명 (최소 1명 이상) <span className="text-red-500">*</span></label>
+              <div className="flex gap-2">
+                <input 
+                  type="text"
+                  value={doctorNameInput}
+                  onChange={(e) => setDoctorNameInput(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddDoctor())}
+                  className="flex-1 p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none" 
+                  placeholder="예: 김다나 (입력 후 Enter 또는 추가 버튼)" 
+                />
+                <button 
+                  onClick={handleAddDoctor}
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded transition-colors"
+                  type="button"
+                >
+                  + 추가
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2 mt-3">
+                {formData.doctorNames.map(name => (
+                  <span key={name} className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-50 text-blue-700 border border-blue-100">
+                    {name}
+                    <button 
+                      onClick={() => handleRemoveDoctor(name)}
+                      className="ml-2 text-blue-400 hover:text-blue-600 focus:outline-none"
+                    >
+                      &times;
+                    </button>
+                  </span>
+                ))}
+                {formData.doctorNames.length === 0 && (
+                  <span className="text-sm text-slate-400">등록된 원장님이 없습니다.</span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -212,12 +239,6 @@ export function HospitalsPage() {
               <label className="block text-sm font-medium text-slate-700">금지 표현 (쉼표로 구분) <span className="text-red-500">*</span></label>
               <p className="text-xs text-slate-500 mb-1">의료법상 문제가 되거나 병원에서 꺼리는 단어를 입력하세요. AI 결과물에 해당 단어가 감지되면 마스킹 처리됩니다.</p>
               <textarea name="forbiddenWords" value={formData.forbiddenWords} onChange={handleChange} rows={2} className="w-full p-3 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none resize-y" placeholder="예: 완치, 100% 보장, 무조건, 부작용 없음" />
-            </div>
-
-            <div className="space-y-2">
-              <label className="block text-sm font-medium text-slate-700">내부 메모 (선택)</label>
-              <p className="text-xs text-slate-500 mb-1">마케터나 관리자를 위한 내부 참고용 메모를 적어주세요. (AI 작성에 반영되지 않음)</p>
-              <textarea name="memo" value={formData.memo} onChange={handleChange} rows={2} className="w-full p-3 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none resize-y bg-slate-50 text-slate-700" placeholder="예: 2023년 하반기 홈페이지 리뉴얼 예정" />
             </div>
           </div>
 

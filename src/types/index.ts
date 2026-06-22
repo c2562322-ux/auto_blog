@@ -2,7 +2,8 @@ export interface Hospital {
   id: string;
   name: string;
   specialty: string;
-  doctorName: string;
+  doctorName?: string;
+  doctorNames?: string[];
   treatments: string;
   fixedRules: string;
   forbiddenWords: string;
