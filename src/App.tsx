@@ -5,6 +5,7 @@ import { GeneratorPage } from './pages/GeneratorPage';
 import { HospitalsPage } from './pages/HospitalsPage';
 import { ExamplesPage } from './pages/ExamplesPage';
 import { PromptsPage } from './pages/PromptsPage';
+import { HistoryPage } from './pages/HistoryPage';
 
 const PAGE_TITLES: Record<string, string> = {
   dashboard: '대시보드',
@@ -44,6 +45,8 @@ function App() {
         return <ExamplesPage />;
       case 'prompts':
         return <PromptsPage />;
+      case 'history':
+        return <HistoryPage />;
       default:
         // 선택된 페이지의 Placeholder 렌더링
         return (
