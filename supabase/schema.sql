@@ -89,20 +89,24 @@ ALTER TABLE generated_posts ENABLE ROW LEVEL SECURITY;
 
 -- 5. Define RLS Policies
 
+-- Safely drop existing policies to prevent conflicts on re-run
+DROP POLICY IF EXISTS "Users can view own profile" ON profiles;
+DROP POLICY IF EXISTS "Admins can view all profiles" ON profiles;
+DROP POLICY IF EXISTS "Users can update own profile" ON profiles;
+DROP POLICY IF EXISTS "Admin full access on hospitals" ON hospitals;
+DROP POLICY IF EXISTS "Admin full access on example_posts" ON example_posts;
+DROP POLICY IF EXISTS "Admin full access on generated_posts" ON generated_posts;
+
 -- profiles
 -- Users can read their own profile
 CREATE POLICY "Users can view own profile" 
 ON profiles FOR SELECT 
 USING (auth.uid() = id);
 
--- Admins can read all profiles
-CREATE POLICY "Admins can view all profiles" 
-ON profiles FOR ALL 
-USING (
-  EXISTS (
-    SELECT 1 FROM profiles WHERE id = auth.uid() AND role = 'admin'
-  )
-);
+-- Users can update their own profile
+CREATE POLICY "Users can update own profile" 
+ON profiles FOR UPDATE 
+USING (auth.uid() = id);
 
 -- hospitals, example_posts, generated_posts (Admin only full access for MVP)
 CREATE POLICY "Admin full access on hospitals"

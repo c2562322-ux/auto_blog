@@ -1,16 +1,23 @@
 import React, { useState, useEffect } from 'react';
 import { supabase, checkSupabaseConfigured } from '../lib/supabase';
-import type { User } from '@supabase/supabase-js';
+
 
 interface AuthGateProps {
   children: React.ReactNode;
 }
 
+type AuthState = 
+  | 'checkingSession' 
+  | 'notConfigured' 
+  | 'unauthenticated' 
+  | 'checkingRole' 
+  | 'authorized' 
+  | 'forbidden' 
+  | 'error';
+
 export function AuthGate({ children }: AuthGateProps) {
-  const [isConfigured, setIsConfigured] = useState(true);
-  const [session, setSession] = useState<User | null>(null);
-  const [role, setRole] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [authState, setAuthState] = useState<AuthState>('checkingSession');
+  const [roleFetchError, setRoleFetchError] = useState('');
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -20,31 +27,29 @@ export function AuthGate({ children }: AuthGateProps) {
   useEffect(() => {
     // 1. Check if Supabase env vars are set
     const configured = checkSupabaseConfigured();
-    setIsConfigured(configured);
-
     if (!configured) {
-      setLoading(false);
+      setAuthState('notConfigured');
       return;
     }
 
-    // 2. Check current session
+    // 2. Initial session check
     supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session?.user ?? null);
       if (session?.user) {
         checkUserRole(session.user.id);
       } else {
-        setLoading(false);
+        setAuthState('unauthenticated');
       }
     });
 
     // 3. Listen for auth changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session?.user ?? null);
       if (session?.user) {
         checkUserRole(session.user.id);
       } else {
-        setRole(null);
-        setLoading(false);
+        setAuthState('unauthenticated');
+        // Reset errors on logout
+        setRoleFetchError('');
+        setLoginError('');
       }
     });
 
@@ -52,6 +57,8 @@ export function AuthGate({ children }: AuthGateProps) {
   }, []);
 
   const checkUserRole = async (userId: string) => {
+    setAuthState('checkingRole');
+    setRoleFetchError('');
     try {
       const { data, error } = await supabase
         .from('profiles')
@@ -60,12 +67,16 @@ export function AuthGate({ children }: AuthGateProps) {
         .single();
       
       if (error) throw error;
-      setRole(data?.role || null);
-    } catch (err) {
+      
+      if (data?.role === 'admin') {
+        setAuthState('authorized');
+      } else {
+        setAuthState('forbidden');
+      }
+    } catch (err: any) {
       console.error('Error fetching user role:', err);
-      setRole(null);
-    } finally {
-      setLoading(false);
+      setRoleFetchError(err.message || '권한 조회 중 오류가 발생했습니다.');
+      setAuthState('error');
     }
   };
 
@@ -73,6 +84,7 @@ export function AuthGate({ children }: AuthGateProps) {
     e.preventDefault();
     setIsLoggingIn(true);
     setLoginError('');
+    setRoleFetchError('');
 
     try {
       const { error } = await supabase.auth.signInWithPassword({
@@ -81,9 +93,9 @@ export function AuthGate({ children }: AuthGateProps) {
       });
 
       if (error) throw error;
+      // onAuthStateChange will trigger checkUserRole and change authState
     } catch (err: any) {
       setLoginError(err.message || '로그인에 실패했습니다.');
-    } finally {
       setIsLoggingIn(false);
     }
   };
@@ -92,8 +104,7 @@ export function AuthGate({ children }: AuthGateProps) {
     await supabase.auth.signOut();
   };
 
-  // State 1: Configuration Missing
-  if (!isConfigured) {
+  if (authState === 'notConfigured') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
         <div className="bg-white p-8 rounded-xl shadow-sm border border-slate-200 max-w-md w-full text-center">
@@ -110,17 +121,18 @@ export function AuthGate({ children }: AuthGateProps) {
     );
   }
 
-  // State 2: Loading
-  if (loading) {
+  if (authState === 'checkingSession' || authState === 'checkingRole') {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50">
+      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 gap-4">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+        <p className="text-sm text-slate-500 font-medium">
+          {authState === 'checkingRole' ? '관리자 권한 확인 중...' : '세션 확인 중...'}
+        </p>
       </div>
     );
   }
 
-  // State 3: Not logged in
-  if (!session) {
+  if (authState === 'unauthenticated') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
         <div className="bg-white p-8 rounded-xl shadow-sm border border-slate-200 max-w-md w-full">
@@ -168,8 +180,7 @@ export function AuthGate({ children }: AuthGateProps) {
     );
   }
 
-  // State 4: Logged in, but not admin
-  if (role !== 'admin') {
+  if (authState === 'forbidden' || authState === 'error') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 p-4">
         <div className="bg-white p-8 rounded-xl shadow-sm border border-slate-200 max-w-md w-full text-center">
@@ -178,7 +189,9 @@ export function AuthGate({ children }: AuthGateProps) {
           </svg>
           <h2 className="text-xl font-bold text-slate-800 mb-2">권한 부족</h2>
           <p className="text-slate-600 mb-6 text-sm">
-            관리자 권한이 필요합니다. 접근 권한이 부여된 계정으로 다시 로그인해주세요.
+            {authState === 'error' 
+              ? roleFetchError || '권한 조회 중 오류가 발생했습니다.'
+              : '관리자 권한이 필요합니다. 접근 권한이 부여된 계정으로 다시 로그인해주세요.'}
           </p>
           <button 
             onClick={handleLogout}
@@ -191,6 +204,6 @@ export function AuthGate({ children }: AuthGateProps) {
     );
   }
 
-  // State 5: Logged in, is admin -> Render App
+  // State: authorized
   return <>{children}</>;
 }
