@@ -235,16 +235,22 @@ export function GeneratorPage() {
             />
           </div>
           
-          <div className="space-y-2">
-            <label className="block text-sm font-medium text-slate-700">프롬프트 템플릿 (선택)</label>
-            <select 
-              className="w-full p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none"
-              value={input.promptTemplateId}
-              onChange={e => setInput({...input, promptTemplateId: e.target.value})}
-            >
-              <option value="">기본 (템플릿 없음)</option>
-              {promptTemplates.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </select>
+          <div className="space-y-2 lg:col-span-2">
+            <label className="block text-sm font-medium text-slate-700">병원 전용 프롬프트 (자동 적용)</label>
+            {(() => {
+              const selectedHospital = hospitals.find(h => h.id === input.hospitalId);
+              if (!selectedHospital) {
+                return <div className="p-3 bg-slate-50 border border-slate-200 rounded text-sm text-slate-400">병원을 먼저 선택해주세요.</div>;
+              }
+              if (!selectedHospital.hospitalPrompt) {
+                return <div className="p-3 bg-orange-50 border border-orange-200 rounded text-sm text-orange-600">설정된 병원 전용 프롬프트가 없습니다. (병원 관리에서 추가 가능)</div>;
+              }
+              return (
+                <div className="p-3 bg-blue-50 border border-blue-200 rounded text-sm font-mono text-slate-700 max-h-24 overflow-y-auto">
+                  {selectedHospital.hospitalPrompt}
+                </div>
+              );
+            })()}
           </div>
           
           <div className="space-y-2">

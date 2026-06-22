@@ -8,6 +8,7 @@ const INITIAL_FORM_STATE = {
   doctorNames: [] as string[],
   treatments: '',
   fixedRules: '',
+  hospitalPrompt: '',
   forbiddenWords: '',
 };
 
@@ -34,6 +35,7 @@ export function HospitalsPage() {
       doctorNames: hospital.doctorNames || (hospital.doctorName ? [hospital.doctorName] : []),
       treatments: hospital.treatments || '',
       fixedRules: hospital.fixedRules || '',
+      hospitalPrompt: hospital.hospitalPrompt || '',
       forbiddenWords: hospital.forbiddenWords || '',
     });
     setDoctorNameInput('');
@@ -233,6 +235,12 @@ export function HospitalsPage() {
               <label className="block text-sm font-medium text-slate-700">병원별 작성 조건 (고정 규칙) <span className="text-red-500">*</span></label>
               <p className="text-xs text-slate-500 mb-1">모든 블로그 포스팅에 반드시 포함되거나 지켜져야 할 병원만의 철칙을 적어주세요.</p>
               <textarea name="fixedRules" value={formData.fixedRules} onChange={handleChange} rows={3} className="w-full p-3 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none resize-y" placeholder="예: 반드시 원장 직접 진료를 강조할 것. 100대 이상 주차 가능한 주차장 완비 안내 필수." />
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-sm font-medium text-slate-700">병원 전용 프롬프트 (선택)</label>
+              <p className="text-xs text-slate-500 mb-1">AI에게 전달할 해당 병원만의 전용 시스템 지침을 작성하세요. (예: "이 병원은 과장 표현 없이 정보성 중심으로 작성할 것")</p>
+              <textarea name="hospitalPrompt" value={formData.hospitalPrompt} onChange={handleChange} rows={5} className="w-full p-3 border border-blue-300 rounded focus:ring-2 focus:ring-blue-500 outline-none resize-y font-mono text-sm bg-blue-50/30" placeholder="AI 프롬프트 지침 입력..." />
             </div>
 
             <div className="space-y-2">

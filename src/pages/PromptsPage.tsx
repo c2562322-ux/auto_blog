@@ -1,296 +1,211 @@
 import { useState, useEffect, useMemo } from 'react';
 import { storage } from '../lib/storage';
-import type { PromptTemplate } from '../types';
+import type { Hospital } from '../types';
 
-type CategoryFilter = 'all' | 'common' | 'hospital' | 'pattern' | 'style';
-
-const INITIAL_FORM_STATE: Omit<PromptTemplate, 'id' | 'createdAt' | 'updatedAt'> = {
-  name: '',
-  description: '',
-  category: 'common',
-  content: '',
-  isDefault: false,
-};
+type FilterType = 'all' | 'filled' | 'empty';
 
 export function PromptsPage() {
-  const [prompts, setPrompts] = useState<PromptTemplate[]>([]);
+  const [hospitals, setHospitals] = useState<Hospital[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [formData, setFormData] = useState(INITIAL_FORM_STATE);
-
-  // Filters
-  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
+  const [currentPrompt, setCurrentPrompt] = useState<string>('');
+  
   const [searchQuery, setSearchQuery] = useState('');
+  const [filterType, setFilterType] = useState<FilterType>('all');
 
   useEffect(() => {
-    loadPrompts();
+    loadHospitals();
   }, []);
 
-  const loadPrompts = () => {
-    setPrompts(storage.getPromptTemplates());
+  const loadHospitals = () => {
+    setHospitals(storage.getHospitals());
   };
 
-  const handleSelect = (prompt: PromptTemplate) => {
-    setSelectedId(prompt.id);
-    setFormData({
-      name: prompt.name,
-      description: prompt.description || '',
-      category: prompt.category,
-      content: prompt.content,
-      isDefault: prompt.isDefault || false,
-    });
-  };
-
-  const handleCreateNew = () => {
-    setSelectedId(null);
-    setFormData(INITIAL_FORM_STATE);
-  };
-
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
-    const target = e.target;
-    const value = target.type === 'checkbox' ? (target as HTMLInputElement).checked : target.value;
-    setFormData({ ...formData, [target.name]: value });
+  const handleSelect = (hospital: Hospital) => {
+    setSelectedId(hospital.id);
+    setCurrentPrompt(hospital.hospitalPrompt || '');
   };
 
   const handleSave = () => {
-    if (!formData.name.trim() || !formData.content.trim() || !formData.category) {
-      alert('필수 항목을 모두 입력해주세요.\n(프롬프트명, 카테고리, 내용)');
-      return;
-    }
-
+    if (!selectedId) return;
+    
     const now = new Date().toISOString();
-    let updatedList = [...prompts];
-
-    if (selectedId) {
-      const index = updatedList.findIndex(p => p.id === selectedId);
-      if (index >= 0) {
-        updatedList[index] = {
-          ...updatedList[index],
-          ...formData,
+    const updatedList = hospitals.map(h => {
+      if (h.id === selectedId) {
+        return {
+          ...h,
+          hospitalPrompt: currentPrompt,
           updatedAt: now,
         };
       }
-    } else {
-      const newPrompt: PromptTemplate = {
-        id: 'p_' + Date.now().toString(36) + Math.random().toString(36).substr(2, 5),
-        ...formData,
-        createdAt: now,
-        updatedAt: now,
-      };
-      updatedList.push(newPrompt);
-      setSelectedId(newPrompt.id);
-    }
+      return h;
+    });
 
-    storage.setPromptTemplates(updatedList);
-    setPrompts(updatedList);
-    alert('저장되었습니다.');
+    storage.setHospitals(updatedList);
+    setHospitals(updatedList);
+    alert('병원 전용 프롬프트가 저장되었습니다.');
   };
 
-  const handleDelete = (id: string, isDefault: boolean) => {
-    if (isDefault) {
-      if (!confirm('이 항목은 기본 프롬프트입니다. 정말 삭제하시겠습니까?\n(글 생성 과정에 영향을 줄 수 있습니다)')) return;
-    } else {
-      if (!confirm('정말로 이 프롬프트를 삭제하시겠습니까?')) return;
+  const filteredHospitals = useMemo(() => {
+    let result = hospitals;
+
+    // Filter Type
+    if (filterType === 'filled') {
+      result = result.filter(h => h.hospitalPrompt && h.hospitalPrompt.trim().length > 0);
+    } else if (filterType === 'empty') {
+      result = result.filter(h => !h.hospitalPrompt || h.hospitalPrompt.trim().length === 0);
     }
 
-    const updatedList = prompts.filter(p => p.id !== id);
-    storage.setPromptTemplates(updatedList);
-    setPrompts(updatedList);
-    
-    if (selectedId === id) {
-      handleCreateNew();
+    // Search Query
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase();
+      result = result.filter(h => {
+        const doctors = h.doctorNames?.join(', ') || h.doctorName || '';
+        return (
+          h.name.toLowerCase().includes(query) ||
+          h.specialty.toLowerCase().includes(query) ||
+          doctors.toLowerCase().includes(query) ||
+          (h.hospitalPrompt || '').toLowerCase().includes(query)
+        );
+      });
     }
-  };
 
-  const filteredPrompts = useMemo(() => {
-    return prompts.filter(p => {
-      // Category Filter
-      if (categoryFilter !== 'all' && p.category !== categoryFilter) return false;
-
-      // Search Query
-      if (searchQuery.trim()) {
-        const query = searchQuery.toLowerCase();
-        const matchesName = p.name.toLowerCase().includes(query);
-        const matchesDesc = (p.description || '').toLowerCase().includes(query);
-        const matchesContent = p.content.toLowerCase().includes(query);
-        if (!matchesName && !matchesDesc && !matchesContent) return false;
-      }
-      return true;
-    }).sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-  }, [prompts, categoryFilter, searchQuery]);
+    return result;
+  }, [hospitals, filterType, searchQuery]);
 
   return (
-    <div className="flex flex-col lg:flex-row gap-6 animate-fade-in">
-      {/* Left Column: List */}
-      <div className="w-full lg:w-1/3 flex flex-col gap-4">
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col h-[800px]">
-          <div className="flex justify-between items-center mb-4">
-            <h2 className="text-lg font-bold text-slate-800">프롬프트 목록</h2>
-            <button 
-              onClick={handleCreateNew}
-              className="px-3 py-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 font-medium text-sm rounded transition-colors"
-            >
-              + 새 프롬프트
-            </button>
-          </div>
-
-          <div className="space-y-3 mb-4">
-            <input 
-              type="text"
-              placeholder="프롬프트 이름, 설명, 내용 검색"
-              className="w-full p-2 text-sm border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none"
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-            />
-            <div className="flex flex-wrap gap-2">
-              {(['all', 'common', 'hospital', 'pattern', 'style'] as CategoryFilter[]).map(cat => (
+    <div className="flex flex-col lg:flex-row gap-6 animate-fade-in h-[calc(100vh-8rem)]">
+      {/* Left Column: Hospital List */}
+      <div className="w-full lg:w-1/3 flex flex-col gap-4 h-full">
+        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col h-full overflow-hidden">
+          <div className="mb-4">
+            <h2 className="text-lg font-bold text-slate-800 mb-4">병원 프롬프트 상태</h2>
+            
+            <div className="space-y-3">
+              <input 
+                type="text"
+                placeholder="병원명, 진료과목, 원장, 프롬프트 검색"
+                className="w-full p-2 text-sm border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none"
+                value={searchQuery}
+                onChange={e => setSearchQuery(e.target.value)}
+              />
+              <div className="flex gap-2">
                 <button
-                  key={cat}
-                  onClick={() => setCategoryFilter(cat)}
-                  className={`px-3 py-1 text-xs font-medium rounded-full transition-colors ${
-                    categoryFilter === cat 
-                      ? 'bg-slate-800 text-white' 
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                  }`}
+                  onClick={() => setFilterType('all')}
+                  className={`flex-1 px-2 py-1.5 text-xs font-medium rounded transition-colors ${filterType === 'all' ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
                 >
-                  {cat.toUpperCase()}
+                  전체 보기
                 </button>
-              ))}
+                <button
+                  onClick={() => setFilterType('filled')}
+                  className={`flex-1 px-2 py-1.5 text-xs font-medium rounded transition-colors ${filterType === 'filled' ? 'bg-blue-600 text-white' : 'bg-blue-50 text-blue-600 hover:bg-blue-100'}`}
+                >
+                  프롬프트 있음
+                </button>
+                <button
+                  onClick={() => setFilterType('empty')}
+                  className={`flex-1 px-2 py-1.5 text-xs font-medium rounded transition-colors ${filterType === 'empty' ? 'bg-orange-500 text-white' : 'bg-orange-50 text-orange-600 hover:bg-orange-100'}`}
+                >
+                  프롬프트 없음
+                </button>
+              </div>
             </div>
           </div>
           
           <div className="flex-1 overflow-y-auto space-y-3 pr-1">
-            {filteredPrompts.length === 0 ? (
+            {filteredHospitals.length === 0 ? (
               <div className="p-4 text-center text-slate-500 bg-slate-50 rounded-lg border border-dashed border-slate-300">
-                조건에 맞는 프롬프트가 없습니다.
+                조건에 맞는 병원이 없습니다.
               </div>
             ) : (
-              filteredPrompts.map(prompt => (
-                <div 
-                  key={prompt.id}
-                  onClick={() => handleSelect(prompt)}
-                  className={`p-4 rounded-lg cursor-pointer transition-colors border relative group ${
-                    selectedId === prompt.id 
-                      ? 'border-blue-500 bg-blue-50' 
-                      : 'border-slate-200 bg-white hover:bg-slate-50'
-                  }`}
-                >
-                  <div className="flex justify-between items-start mb-1 pr-6">
-                    <h3 className={`font-bold text-sm ${selectedId === prompt.id ? 'text-blue-700' : 'text-slate-800'}`}>
-                      {prompt.name}
-                    </h3>
-                  </div>
-                  <div className="flex gap-2 mb-2 items-center">
-                    <span className="text-[10px] px-1.5 py-0.5 bg-slate-200 text-slate-700 rounded font-semibold uppercase">
-                      {prompt.category}
-                    </span>
-                    {prompt.isDefault && (
-                      <span className="text-[10px] px-1.5 py-0.5 bg-yellow-100 text-yellow-800 rounded font-semibold">
-                        기본
+              filteredHospitals.map(hospital => {
+                const hasPrompt = hospital.hospitalPrompt && hospital.hospitalPrompt.trim().length > 0;
+                
+                return (
+                  <div 
+                    key={hospital.id}
+                    onClick={() => handleSelect(hospital)}
+                    className={`p-4 rounded-lg cursor-pointer transition-colors border ${
+                      selectedId === hospital.id 
+                        ? 'border-blue-500 bg-blue-50' 
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex justify-between items-start mb-2">
+                      <h3 className={`font-bold ${selectedId === hospital.id ? 'text-blue-700' : 'text-slate-800'}`}>
+                        {hospital.name}
+                      </h3>
+                      <span className={`text-[10px] px-2 py-0.5 rounded font-bold ${
+                        hasPrompt ? 'bg-blue-100 text-blue-700' : 'bg-orange-100 text-orange-700'
+                      }`}>
+                        {hasPrompt ? '입력됨' : '미입력'}
                       </span>
+                    </div>
+                    <div className="flex gap-2 text-xs text-slate-500 mb-2">
+                      <span className="bg-slate-100 px-1.5 rounded">{hospital.specialty}</span>
+                      <span>원장: {(hospital.doctorNames && hospital.doctorNames.length > 0) ? hospital.doctorNames.join(', ') : (hospital.doctorName || '미등록')}</span>
+                    </div>
+                    {hasPrompt && (
+                      <p className="text-xs text-slate-400 line-clamp-2 bg-white/50 p-1.5 rounded border border-slate-100">
+                        {hospital.hospitalPrompt}
+                      </p>
                     )}
                   </div>
-                  <p className="text-xs text-slate-500 line-clamp-2">
-                    {prompt.description || '설명 없음'}
-                  </p>
-                  
-                  <button 
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDelete(prompt.id, !!prompt.isDefault);
-                    }}
-                    className="absolute top-3 right-3 text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"
-                    title="삭제"
-                  >
-                    &times;
-                  </button>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
       </div>
 
-      {/* Right Column: Form */}
-      <div className="w-full lg:w-2/3">
-        <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm h-[800px] flex flex-col">
-          <div className="flex justify-between items-center mb-6 border-b border-slate-100 pb-4">
-            <h2 className="text-lg font-bold text-slate-800">
-              {selectedId ? '프롬프트 수정' : '새 프롬프트 작성'}
-            </h2>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
-            <div className="space-y-2 md:col-span-2">
-              <label className="block text-sm font-medium text-slate-700">프롬프트명 <span className="text-red-500">*</span></label>
-              <input 
-                name="name" 
-                value={formData.name} 
-                onChange={handleChange} 
-                className="w-full p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none" 
-                placeholder="예: 공통 블로그 작성 지침" 
-              />
-            </div>
-
-            <div className="space-y-2">
-              <label className="block text-sm font-medium text-slate-700">카테고리 <span className="text-red-500">*</span></label>
-              <select 
-                name="category" 
-                value={formData.category} 
-                onChange={handleChange} 
-                className="w-full p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none"
+      {/* Right Column: Detail Form */}
+      <div className="w-full lg:w-2/3 flex flex-col h-full">
+        {selectedId ? (
+          <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm h-full flex flex-col">
+            <div className="flex justify-between items-center mb-6 border-b border-slate-100 pb-4">
+              <div>
+                <h2 className="text-lg font-bold text-slate-800">병원 전용 프롬프트 편집</h2>
+                <p className="text-sm text-slate-500 mt-1">
+                  선택된 병원: <span className="font-bold text-slate-700">{hospitals.find(h => h.id === selectedId)?.name}</span>
+                </p>
+              </div>
+              <button 
+                onClick={handleSave}
+                className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-sm transition-colors"
               >
-                <option value="common">Common (공통)</option>
-                <option value="hospital">Hospital (병원별)</option>
-                <option value="pattern">Pattern (패턴별)</option>
-                <option value="style">Style (문체별)</option>
-              </select>
+                저장하기
+              </button>
             </div>
 
-            <div className="space-y-2 flex flex-col justify-end">
-              <label className="flex items-center space-x-2 cursor-pointer h-10 px-2">
-                <input 
-                  type="checkbox" 
-                  name="isDefault" 
-                  checked={formData.isDefault} 
-                  onChange={handleChange} 
-                  className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
-                />
-                <span className="text-sm font-medium text-slate-700">기본 프롬프트로 지정</span>
+            <div className="flex-1 flex flex-col min-h-0 space-y-2">
+              <label className="block text-sm font-medium text-slate-700">
+                프롬프트 내용 <span className="font-normal text-xs text-slate-400 ml-2">(AI가 이 병원의 글을 생성할 때 가장 최우선으로 참고하는 절대 지침입니다.)</span>
               </label>
-            </div>
-
-            <div className="space-y-2 md:col-span-2">
-              <label className="block text-sm font-medium text-slate-700">설명 (선택)</label>
-              <input 
-                name="description" 
-                value={formData.description} 
-                onChange={handleChange} 
-                className="w-full p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none" 
-                placeholder="프롬프트의 용도나 특징을 간단히 설명해주세요." 
+              <textarea 
+                value={currentPrompt}
+                onChange={e => setCurrentPrompt(e.target.value)}
+                className="w-full flex-1 p-4 border border-blue-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none resize-none font-mono text-sm bg-blue-50/30 leading-relaxed text-slate-800"
+                placeholder="예: 과장 표현 없이 정보성 중심으로 작성하고, 진료 철학을 강조할 것. '저희 병원은' 등의 1인칭 표현을 피하고 3인칭 객관적 어조를 사용할 것..." 
               />
             </div>
+            
+            <div className="mt-4 bg-slate-50 p-4 rounded-lg border border-slate-200">
+              <h3 className="text-sm font-bold text-slate-700 mb-2">💡 프롬프트 작성 팁</h3>
+              <ul className="text-xs text-slate-500 space-y-1 list-disc pl-4">
+                <li>글의 전체적인 톤앤매너(예: 친근한, 전문적인, 객관적인)를 명시해주세요.</li>
+                <li>자주 다루는 질환이나 검사에 대한 병원만의 특별한 어필 포인트를 서술형으로 묶어주면 좋습니다.</li>
+                <li>의료법 위반 소지가 있는 단어의 회피 지시를 적어주어도 좋습니다.</li>
+                <li>이 내용은 <b>[병원별 작성 조건(fixedRules)]</b>과 별개로 작동하며, AI의 문장 생성 스타일에 더 직접적인 영향을 미칩니다.</li>
+              </ul>
+            </div>
           </div>
-
-          <div className="space-y-2 flex-1 flex flex-col min-h-0">
-            <label className="block text-sm font-medium text-slate-700">프롬프트 본문 <span className="text-red-500">*</span></label>
-            <textarea 
-              name="content" 
-              value={formData.content} 
-              onChange={handleChange} 
-              className="w-full flex-1 p-4 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none resize-none font-mono text-sm" 
-              placeholder="AI에게 전달할 실제 프롬프트 내용을 작성하세요..." 
-            />
+        ) : (
+          <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col items-center justify-center h-full text-slate-400">
+            <svg xmlns="http://www.w3.org/2000/svg" className="h-16 w-16 mb-4 text-slate-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 002-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
+            </svg>
+            <p className="text-lg font-medium">좌측 목록에서 병원을 선택해주세요.</p>
           </div>
-
-          <div className="mt-6 flex justify-end pt-4 border-t border-slate-100">
-            <button 
-              onClick={handleSave}
-              className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-sm transition-colors"
-            >
-              {selectedId ? '수정 내용 저장' : '새 프롬프트 저장'}
-            </button>
-          </div>
-        </div>
+        )}
       </div>
     </div>
   );

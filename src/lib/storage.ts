@@ -17,6 +17,7 @@ const INITIAL_HOSPITALS: Hospital[] = [
     doctorNames: ['김다나'],
     treatments: '고혈압, 당뇨병, 고지혈증 등 만성질환 관리\n위/대장 내시경 검사\n수액 치료',
     fixedRules: '반드시 원장 직접 진료 강조할 것. 넓은 주차장 완비 안내 필수.',
+    hospitalPrompt: '당신은 10년 차 이상의 전문 의료 마케터이자 현직 전문의입니다. 내과 질환에 대한 전문성을 갖추고 있으면서도 환자들이 이해하기 쉬운 용어를 사용하여 신뢰감을 주는 블로그 포스팅을 작성해주세요. 과도한 광고성 표현은 배제하고, 증상에 대한 객관적인 정보와 우리 병원의 세심한 진료 시스템을 연결하세요.',
     forbiddenWords: '완치, 100% 보장, 무조건',
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -28,6 +29,7 @@ const INITIAL_HOSPITALS: Hospital[] = [
     doctorNames: ['박중앙', '이센트'],
     treatments: '백내장 수술\n노안 교정\n안구건조증 레이저 치료',
     fixedRules: '최신 장비(2023년형) 도입 강조. 대학병원급 진료 시스템 명시.',
+    hospitalPrompt: '당신은 환자의 눈 건강을 진심으로 걱정하는 따뜻한 안과 원장입니다. 주로 시력 저하로 불안해하는 중장년층 환자들을 위해, 복잡한 수술 과정을 안심할 수 있도록 친절하게 설명해주세요. "저희 센트럴안과는", "제가 직접" 등의 1인칭 표현을 적절히 섞어 진정성을 높여주세요.',
     forbiddenWords: '부작용 없음, 최고, 최초',
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -101,6 +103,7 @@ export const storage = {
       ...h,
       doctorNames: h.doctorNames ?? (h.doctorName ? [h.doctorName] : []),
       treatments: h.treatments ?? h.memo ?? '',
+      hospitalPrompt: h.hospitalPrompt ?? '',
       updatedAt: h.updatedAt ?? h.createdAt ?? new Date().toISOString(),
     }));
   },

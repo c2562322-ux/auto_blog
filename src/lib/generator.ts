@@ -49,7 +49,8 @@ export function buildGenerationContext(
 
   let systemInstruction = '';
   if (selectedPromptTemplate) {
-    systemInstruction += `[프롬프트 템플릿: ${selectedPromptTemplate.name}]\n${selectedPromptTemplate.content}\n\n`;
+    // Legacy support: We keep the variable but it's largely deprecated in the new structure
+    // We do not append it to systemInstruction anymore to prioritize hospitalPrompt.
   }
   if (hospital) {
     systemInstruction += `[병원 정보]\n`;
@@ -61,6 +62,9 @@ export function buildGenerationContext(
     systemInstruction += `- 원장명: ${doctorNameText}\n`;
     systemInstruction += `- 주요 치료법/특이사항: ${hospital.treatments}\n`;
     systemInstruction += `- 고정 조건: ${hospital.fixedRules}\n`;
+    if (hospital.hospitalPrompt) {
+      systemInstruction += `- 병원 전용 프롬프트: ${hospital.hospitalPrompt}\n`;
+    }
     systemInstruction += `- 금지 표현: ${hospital.forbiddenWords}\n\n`;
   }
 

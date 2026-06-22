@@ -6,6 +6,7 @@ export interface Hospital {
   doctorNames?: string[];
   treatments: string;
   fixedRules: string;
+  hospitalPrompt?: string;
   forbiddenWords: string;
   createdAt: string;
   updatedAt: string;
