@@ -37,30 +37,30 @@ const INITIAL_HOSPITALS: Hospital[] = [
   },
 ];
 
+// 제네릭 기반의 기본 localStorage getter
+function getFromStorage<T>(key: string, initialData: T): T {
+  try {
+    const item = localStorage.getItem(key);
+    return item ? JSON.parse(item) : initialData;
+  } catch (error) {
+    console.error(`Error reading ${key} from localStorage:`, error);
+    return initialData;
+  }
+}
+
+// 제네릭 기반의 기본 localStorage setter
+function setToStorage<T>(key: string, value: T): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (error) {
+    console.error(`Error writing ${key} to localStorage:`, error);
+  }
+}
+
 export const storage = {
-  // 제네릭 기반의 기본 localStorage getter
-  get<T>(key: string, initialData: T): T {
-    try {
-      const item = localStorage.getItem(key);
-      return item ? JSON.parse(item) : initialData;
-    } catch (error) {
-      console.error(`Error reading ${key} from localStorage:`, error);
-      return initialData;
-    }
-  },
-
-  // 제네릭 기반의 기본 localStorage setter
-  set<T>(key: string, value: T): void {
-    try {
-      localStorage.setItem(key, JSON.stringify(value));
-    } catch (error) {
-      console.error(`Error writing ${key} to localStorage:`, error);
-    }
-  },
-
   // === Hospital Methods ===
   getHospitals(): Hospital[] {
-    const data = this.get<Hospital[]>(STORAGE_KEYS.HOSPITALS, []);
+    const data = getFromStorage<Hospital[]>(STORAGE_KEYS.HOSPITALS, []);
     // 초기 접속 시 샘플 데이터가 없으면 자동 주입
     if (data.length === 0) {
       this.setHospitals(INITIAL_HOSPITALS);
@@ -69,31 +69,31 @@ export const storage = {
     return data;
   },
   setHospitals(hospitals: Hospital[]): void {
-    this.set(STORAGE_KEYS.HOSPITALS, hospitals);
+    setToStorage(STORAGE_KEYS.HOSPITALS, hospitals);
   },
 
   // === ExamplePost Methods ===
   getExamplePosts(): ExamplePost[] {
-    return this.get<ExamplePost[]>(STORAGE_KEYS.EXAMPLE_POSTS, []);
+    return getFromStorage<ExamplePost[]>(STORAGE_KEYS.EXAMPLE_POSTS, []);
   },
   setExamplePosts(posts: ExamplePost[]): void {
-    this.set(STORAGE_KEYS.EXAMPLE_POSTS, posts);
+    setToStorage(STORAGE_KEYS.EXAMPLE_POSTS, posts);
   },
 
   // === Topic Methods ===
   getTopics(): Topic[] {
-    return this.get<Topic[]>(STORAGE_KEYS.TOPICS, []);
+    return getFromStorage<Topic[]>(STORAGE_KEYS.TOPICS, []);
   },
   setTopics(topics: Topic[]): void {
-    this.set(STORAGE_KEYS.TOPICS, topics);
+    setToStorage(STORAGE_KEYS.TOPICS, topics);
   },
 
   // === GeneratedPost Methods ===
   getGeneratedPosts(): GeneratedPost[] {
-    return this.get<GeneratedPost[]>(STORAGE_KEYS.GENERATED_POSTS, []);
+    return getFromStorage<GeneratedPost[]>(STORAGE_KEYS.GENERATED_POSTS, []);
   },
   setGeneratedPosts(posts: GeneratedPost[]): void {
-    this.set(STORAGE_KEYS.GENERATED_POSTS, posts);
+    setToStorage(STORAGE_KEYS.GENERATED_POSTS, posts);
   },
 
   // === Data Backup / Restore ===
