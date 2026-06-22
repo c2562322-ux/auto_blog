@@ -3,22 +3,142 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const OPENAI_MODEL = 'gpt-4o-mini'; // Changed to a variable model name as requested (user used gpt-5.2-mini as example)
-const OPENAI_API_URL = 'https://api.openai.com/v1/responses'; // User specifically requested this URL
-const OPENAI_TEMPERATURE = 0.7; // 상수로 분리하여 문제 시 쉽게 제거 가능하도록 함
+const OPENAI_MODEL = 'gpt-4o-mini';
+const OPENAI_API_URL = 'https://api.openai.com/v1/responses';
+const OPENAI_TEMPERATURE = 0.7;
 
 const corsHeadersDefault = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+// --- Utility Functions ---
+
+function countCharsWithoutSpaces(text: string): number {
+  if (!text) return 0;
+  return text.replace(/\s+/g, '').length;
+}
+
+function selectStyleExamples(examplePosts: any[]) {
+  if (!examplePosts || examplePosts.length === 0) {
+    return { selected: [], correctedCount: 0 };
+  }
+
+  const getSourceType = (post: any) => post.sourceType ?? post.source_type ?? 'original';
+  const corrected = examplePosts.filter(p => getSourceType(p) === 'corrected');
+  const original = examplePosts.filter(p => getSourceType(p) !== 'corrected');
+
+  const selectedCorrected = corrected.slice(0, 3);
+  const remainingSlots = 5 - selectedCorrected.length;
+  const selectedOriginal = original.slice(0, remainingSlots);
+
+  return {
+    selected: [...selectedCorrected, ...selectedOriginal],
+    correctedCount: selectedCorrected.length
+  };
+}
+
+function buildStyleProfile(examples: any[]): string {
+  if (examples.length === 0) return "분석할 학습글이 없습니다.";
+
+  let totalHeadings = 0;
+  let totalParagraphs = 0;
+  let endingPatterns = new Set<string>();
+
+  examples.forEach(ex => {
+    const text = ex.content || '';
+    // 간단한 분석
+    const headings = text.split('\n').filter((l: string) => l.trim().match(/^[0-9]+[\.\)]|^\-|^[가-힣]+:/) || (l.length > 2 && l.length < 30 && !l.includes('다.')));
+    totalHeadings += headings.length;
+    
+    const paragraphs = text.split(/\n\s*\n/).filter((p: string) => p.trim().length > 0);
+    totalParagraphs += paragraphs.length;
+
+    // 어미 추출 (단순화된 형태)
+    const matches = text.match(/([가-힣]+(습니다|요|다|까))[\.\?\!]/g);
+    if (matches) {
+      matches.forEach((m: string) => {
+        if (m.endsWith('습니다.')) endingPatterns.add('~습니다');
+        if (m.endsWith('요.') || m.endsWith('요?')) endingPatterns.add('~해요/요');
+        if (m.endsWith('다.')) endingPatterns.add('~이다/한다');
+        if (m.endsWith('까?')) endingPatterns.add('~입니까?');
+      });
+    }
+  });
+
+  const avgHeadings = Math.max(1, Math.round(totalHeadings / examples.length));
+  const avgParagraphs = Math.max(1, Math.round(totalParagraphs / examples.length));
+  const endings = Array.from(endingPatterns).join(', ') || '~습니다, ~요';
+
+  return `1. 전체 흐름: 약 ${avgParagraphs}개의 문단으로 구성되며, ${avgHeadings}개 내외의 소제목을 사용하여 내용 단락을 구분합니다.
+2. 문체 및 어미: 주로 ${endings} 형태의 어미 패턴을 사용합니다.
+3. 전개 방식: 병원의 특징이나 일반적인 의학 지식을 나열하기보다는, 학습글에 나타난 문장 호흡과 도입-본문-마무리 구성 방식을 모방하여 자연스럽게 전개합니다.
+4. 도입 및 제목: 학습글의 제목 길이와 뉘앙스를 참고하고, 도입부에서 시선을 끄는 방식을 구조적으로 따릅니다.`;
+}
+
+function buildStyleSamples(examples: any[]): string {
+  if (examples.length === 0) return "";
+  
+  let sampleText = `\n[문체 및 구조 참고용 원문 샘플]\n아래 샘플들의 "구조, 문장 호흡, 제목 방식, 소제목 배치, 마무리 흐름"을 모방하세요.\n(※ 주의: 샘플의 내용/팩트를 절대 그대로 복제하거나 베끼지 마세요. 새로 주어지는 주제와 키워드에 맞게 창작하되 '형식과 스타일'만 반영해야 합니다.)\n\n`;
+  
+  const getSourceType = (post: any) => post.sourceType ?? post.source_type ?? 'original';
+
+  examples.forEach((ex, idx) => {
+    const type = getSourceType(ex);
+    // 긴 글 자르기 (앞에서 1000자 정도만)
+    const contentPreview = ex.content ? (ex.content.length > 1000 ? ex.content.substring(0, 1000) + '\n...[이하 생략]' : ex.content) : '';
+    
+    sampleText += `[문체 샘플 ${idx + 1} - ${type}]\n`;
+    if (ex.title) sampleText += `제목: ${ex.title}\n`;
+    if (ex.styleMemo || ex.style_memo) sampleText += `스타일 메모: ${ex.styleMemo || ex.style_memo}\n`;
+    sampleText += `본문 일부:\n${contentPreview}\n\n`;
+  });
+
+  return sampleText;
+}
+
+function validateGeneratedContent(content: string, targetLength: number | undefined): { isValid: boolean; reason?: string } {
+  const chars = countCharsWithoutSpaces(content);
+  
+  if (targetLength && !isNaN(Number(targetLength))) {
+    const minLength = Number(targetLength) * 0.7;
+    if (chars < minLength) {
+      return { isValid: false, reason: `생성 원고가 목표 분량의 70% 미만입니다. (공백 제외 ${chars}자)` };
+    }
+  } else {
+    if (chars < 700) {
+      return { isValid: false, reason: `생성 원고가 너무 짧습니다. (공백 제외 ${chars}자 / 최소 700자)` };
+    }
+  }
+
+  const forbiddenPhrases = [
+    '시스템', '프롬프트', 'AI', '학습글', '참고글', '작성 중입니다',
+    '핵심 키워드', '본문에서는 다음', 'mock', '생성된 초안'
+  ];
+
+  const lowerContent = content.toLowerCase();
+  for (const phrase of forbiddenPhrases) {
+    if (lowerContent.includes(phrase.toLowerCase())) {
+      if (phrase === 'AI') {
+        if (/\bAI\b/i.test(content)) {
+          return { isValid: false, reason: `생성된 원고에 금지된 내부 표현("${phrase}")이 포함되었습니다.` };
+        }
+      } else {
+        return { isValid: false, reason: `생성된 원고에 금지된 내부 표현("${phrase}")이 포함되었습니다.` };
+      }
+    }
+  }
+
+  return { isValid: true };
+}
+
+// --- Main Handler ---
+
 serve(async (req: Request) => {
-  // 1. Handle CORS preflight
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeadersDefault });
   }
 
-  // 2. Allow POST only
   if (req.method !== 'POST') {
     return new Response(JSON.stringify({ error: 'Method not allowed' }), {
       status: 405,
@@ -27,30 +147,22 @@ serve(async (req: Request) => {
   }
 
   try {
-    // 3. Authorization header validation
     const authHeader = req.headers.get('Authorization');
     if (!authHeader) {
       throw new Error('Authorization header is required');
     }
 
-    // 4. Supabase JWT validation & role check
     const supabaseClient = createClient(
       Deno.env.get('SUPABASE_URL') ?? '',
       Deno.env.get('SUPABASE_ANON_KEY') ?? '',
-      {
-        global: { headers: { Authorization: authHeader } },
-      }
+      { global: { headers: { Authorization: authHeader } } }
     );
 
     const { data: { user }, error: userError } = await supabaseClient.auth.getUser();
     if (userError || !user) {
-      return new Response(JSON.stringify({ error: 'Unauthorized user' }), {
-        status: 401,
-        headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' },
-      });
+      return new Response(JSON.stringify({ error: 'Unauthorized user' }), { status: 401, headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' } });
     }
 
-    // 5. Admin role check from profiles
     const { data: profile, error: profileError } = await supabaseClient
       .from('profiles')
       .select('role')
@@ -58,13 +170,9 @@ serve(async (req: Request) => {
       .single();
 
     if (profileError || profile?.role !== 'admin') {
-      return new Response(JSON.stringify({ error: 'Forbidden. Admin role required.' }), {
-        status: 403,
-        headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' },
-      });
+      return new Response(JSON.stringify({ error: 'Forbidden. Admin role required.' }), { status: 403, headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' } });
     }
 
-    // 6. Payload validation
     const payload = await req.json();
     const {
       hospital,
@@ -80,120 +188,98 @@ serve(async (req: Request) => {
     } = payload;
 
     if (!hospital || !keywords || keywords.length === 0) {
-      return new Response(JSON.stringify({ error: 'Missing required fields (hospital, keywords)' }), {
-        status: 400,
-        headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' },
-      });
+      return new Response(JSON.stringify({ error: 'Missing required fields (hospital, keywords)' }), { status: 400, headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' } });
     }
 
-    // 7. OpenAI API Key check
     const openAiApiKey = Deno.env.get('OPENAI_API_KEY');
     if (!openAiApiKey) {
-      return new Response(JSON.stringify({ error: 'OPENAI_API_KEY is not set in Edge Function secrets' }), {
-        status: 500,
-        headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' },
-      });
+      return new Response(JSON.stringify({ error: 'OPENAI_API_KEY is not set' }), { status: 500, headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' } });
     }
 
-    // 8. Construct System & User Prompt
-    let systemPrompt = `당신은 병원 블로그 원고를 작성하는 카피라이터입니다.
-아래의 규칙을 엄격하게 준수하여 작성해주세요.
+    // --- Prepare Example Posts ---
+    const { selected: selectedExamples, correctedCount } = selectStyleExamples(examplePosts || []);
+    const styleProfile = buildStyleProfile(selectedExamples);
+    const styleSamples = buildStyleSamples(selectedExamples);
 
-[출력 형식 규칙]
-1. 일반적인 Plain Text 블로그 원고 형태로만 반환하세요.
-2. 마크다운 코드블록(\`\`\`), JSON, 설명문, 내부 검토 문구 등은 절대 출력하지 마세요.
-3. 결과물은 반드시 아래 구조를 포함하여 처음부터 끝까지 자연스럽게 이어지게 작성하세요.
-   - 제목
-   - 도입부
-   - 소제목 및 본문 문단
-   - 마무리 문단
-4. 절대 "AI", "프롬프트", "시스템", "학습글", "참고글", "작성 중입니다", "생성된 초안", "mock" 등의 내부 안내문을 넣지 마세요.
-
-[문장 생성 금지 규칙]
-아래와 같은 상투적이고 기계적인 일반 안내문구는 절대 사용하지 마세요:
-- "OO에서 알려드리는 유용한 의학 정보입니다."
-- "많은 분들이 찾아보시는 OO에 대해 정리했습니다."
-- "본문에서는 다음 키워드를 중심으로 다룹니다."
-- "오늘은 OO에 대해 알아보겠습니다."
-- "도움이 되셨길 바랍니다."
-- "궁금하다면 문의하세요."
-- "정확한 진단이 필요합니다."
-- "전문적인 치료가 필요합니다."
-- "핵심 키워드는 OO입니다." (키워드는 문장과 제목에 자연스럽게 녹이세요)
-`;
-
+    // --- Construct Prompts (우선순위 준수) ---
+    // 1. 최우선 규칙: 병원 프롬프트
+    let systemPrompt = `아래 원고는 블로그에 바로 붙여넣는 최종 원고다.\n내부 설명 없이 원고만 출력한다.\n`;
+    
     if (hospitalPrompt) {
       systemPrompt += `\n[최우선 병원별 작성 규칙]\n※ 이 규칙은 다른 일반 작성 규칙보다 무조건 우선합니다.\n${hospitalPrompt}\n`;
     }
 
+    // 2. 금칙어
     if (hospital.forbiddenWords) {
       systemPrompt += `\n[금칙어 처리 규칙]\n※ 금지 단어: ${hospital.forbiddenWords}\n`;
       systemPrompt += `- 위 단어는 결과물에 절대 나타나면 안 됩니다.\n`;
-      systemPrompt += `- 마스킹(***), 별표, [금칙어] 표시, 금칙어를 변경했다는 안내 문구 등은 절대 사용하지 마세요.\n`;
-      systemPrompt += `- 금칙어는 다른 자연스러운 표현(예: 병원→의료기관/본원, 전문→세심한/체계적인, 확실→꼼꼼히, 완치→꾸준한 호전 등)으로 자연스럽게 문맥을 바꾸어 작성하세요.\n`;
+      systemPrompt += `- 마스킹(***), 별표, [금칙어] 표시 등은 절대 사용하지 마세요.\n`;
+      systemPrompt += `- 자연스러운 다른 표현으로 치환하여 문맥이 이어지게 작성하세요.\n`;
     }
 
-    if (writingTone) systemPrompt += `\n[작성 톤앤매너]\n${writingTone}\n`;
-    if (targetLength) systemPrompt += `\n[목표 분량]\n글자 수 목표: 약 ${targetLength}자 내외\n`;
-    
+    // 3. 학습글 스타일 설계도
+    if (selectedExamples.length > 0) {
+      systemPrompt += `\n[학습글 기반 작성 설계도]\n${styleProfile}\n`;
+      systemPrompt += `- 위 설계도는 단순 참고용이 아니며, 실제 출력되는 원고의 구조를 결정하는 기준입니다.\n`;
+    }
+
+    // 4. 일반 작성 규칙 (지시 강화)
+    systemPrompt += `\n[일반 작성 규칙]
+- 일반적인 병원 안내문처럼 쓰지 않는다.
+- "오늘은", "알아보겠습니다", "도움이 되셨길 바랍니다" 같은 상투문을 쓰지 않는다.
+- 제목부터 시작한다.
+`;
+
     if (useQuote) {
-      systemPrompt += `\n[소제목 인용구 처리]\n제목과 각 소제목 앞에 정확히 "인용구)"를 붙이세요. 별도 설명은 쓰지 마세요.\n`;
+      systemPrompt += `- 제목과 각 소제목 앞에 정확히 "인용구)"를 붙인다.\n`;
     } else {
-      systemPrompt += `\n[소제목 인용구 처리]\n제목과 각 소제목 앞에 "인용구)"를 비롯해 큰따옴표, 괄호, 임의 표시기호 등을 일절 붙이지 마세요.\n`;
+      systemPrompt += `- 제목과 각 소제목 앞에 인용구 표기를 쓰지 않는다.\n`;
     }
 
-    if (pattern) systemPrompt += `\n[글 작성 패턴]\n패턴: ${pattern}\n`;
-    if (extraPrompt) systemPrompt += `\n[추가 요청사항]\n${extraPrompt}\n`;
+    if (writingTone) systemPrompt += `- 작성 톤앤매너: ${writingTone}\n`;
+    if (pattern) systemPrompt += `- 글 작성 패턴: ${pattern}\n`;
+    if (extraPrompt) systemPrompt += `- 추가 요청사항: ${extraPrompt}\n`;
 
+    // --- User Input ---
     let userContent = `[병원 기본 정보]\n이름: ${hospital.name}\n진료과목: ${hospital.specialty}\n`;
     const finalTopic = topic && topic.trim() !== '' ? topic : (keywords[0] || '');
     userContent += `\n[주제]\n${finalTopic}\n`;
-    userContent += `\n[포함할 키워드]\n${keywords.join(', ')}\n(위 키워드들을 별도 목록으로 나열하지 말고, 본문 문장과 소제목 안에 자연스럽게 녹여 쓰세요.)\n`;
+    
+    let keywordInstructions = `\n[포함할 키워드]\n${keywords.join(', ')}\n`;
+    if (targetLength && !isNaN(Number(targetLength))) {
+      keywordInstructions += `[목표 글자 수] 약 ${targetLength}자 내외\n`;
+    }
+    keywordInstructions += `(위 키워드들을 별도 목록으로 나열하지 말고, 본문 문장과 소제목 안에 자연스럽게 삽입하세요.)\n`;
+    userContent += keywordInstructions;
 
-    if (examplePosts && examplePosts.length > 0) {
-      const getSourceType = (post: any) => post.sourceType ?? post.source_type ?? 'original';
-      const sortedExamples = [...examplePosts].sort((a, b) => {
-        const aType = getSourceType(a);
-        const bType = getSourceType(b);
-        if (aType === 'corrected' && bType !== 'corrected') return -1;
-        if (aType !== 'corrected' && bType === 'corrected') return 1;
-        return 0;
-      });
-      userContent += `\n[작성 구조 샘플]\n아래 글들은 단순 참고용이 아니라 "구조와 문체"를 따라가야 하는 핵심 샘플입니다.\n`;
-      userContent += `- 샘플 글의 제목 방식, 도입 방식, 소제목 배치, 문단 길이, 마무리 흐름을 최대한 따라가세요.\n`;
-      userContent += `- 샘플의 내용(내용적 팩트)을 복사하지 말고, 주어진 주제에 맞게 내용을 창작하되 껍데기(구조/문체)만 반영하세요.\n`;
-      userContent += `- 이 샘플을 참고했다는 말은 절대 결과물에 출력하지 마세요.\n\n`;
-      
-      sortedExamples.slice(0, 3).forEach((ex, idx) => {
-        userContent += `--- 샘플 ${idx + 1} ---\n`;
-        if (ex.title) userContent += `제목: ${ex.title}\n`;
-        if (ex.styleMemo || ex.style_memo) userContent += `문체/구조 메모: ${ex.styleMemo || ex.style_memo}\n`;
-        userContent += `본문:\n${ex.content}\n\n`;
-      });
+    // 추가 샘플 원문
+    if (selectedExamples.length > 0) {
+      userContent += styleSamples;
     }
 
-    // 목표 글자 수가 있다면 max_output_tokens를 넉넉히 설정 (한글은 보통 1글자=1~2토큰, 넉넉히 글자수*3)
     const calculatedMaxOutputTokens = targetLength && !isNaN(Number(targetLength)) ? Math.max(1000, Number(targetLength) * 3) : 2500;
 
-    // 9. OpenAI API Call
+    // --- OpenAI API Call ---
+    const requestBody = {
+      model: OPENAI_MODEL,
+      instructions: systemPrompt,
+      input: userContent,
+      temperature: OPENAI_TEMPERATURE,
+      max_output_tokens: calculatedMaxOutputTokens,
+    };
+
     const openAiResponse = await fetch(OPENAI_API_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${openAiApiKey}`,
       },
-      body: JSON.stringify({
-        model: OPENAI_MODEL,
-        instructions: systemPrompt,
-        input: userContent,
-        temperature: OPENAI_TEMPERATURE,
-        max_output_tokens: calculatedMaxOutputTokens,
-      }),
+      body: JSON.stringify(requestBody),
     });
 
     if (!openAiResponse.ok) {
       const errorText = await openAiResponse.text();
-      console.error('OpenAI API Error:', errorText);
+      console.error('OpenAI API Error (Status):', openAiResponse.status);
       return new Response(JSON.stringify({ error: `OpenAI API 오류: ${openAiResponse.statusText}` }), {
         status: 502,
         headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' },
@@ -201,8 +287,6 @@ serve(async (req: Request) => {
     }
 
     const openAiData = await openAiResponse.json();
-    
-    // Parse response with robust extractor for Responses API
     let generatedContent = '';
     
     if (typeof openAiData.output_text === 'string') {
@@ -218,63 +302,36 @@ serve(async (req: Request) => {
     }
 
     if (!generatedContent) {
-      console.error('Failed to parse content from OpenAI response:', openAiData);
       return new Response(JSON.stringify({ error: 'OpenAI 응답에서 생성 본문을 찾지 못했습니다.' }), {
         status: 502,
         headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' },
       });
     }
 
-    // Clean up content
     generatedContent = generatedContent.trim();
     
-    // 10. Post-processing
-    const forbiddenPhrases = [
-      '시스템', '프롬프트', '작성 중입니다', '핵심 키워드', 
-      '본문에서는 다음', 'mock', '참고글', '학습글',
-      '다음 키워드를 중심', 'AI'
-    ];
+    // --- Validation ---
+    const validation = validateGeneratedContent(generatedContent, targetLength);
     
-    let hasCriticalPhrase = false;
-    let matchedPhrase = '';
-    const lowerContent = generatedContent.toLowerCase();
-    
-    for (const phrase of forbiddenPhrases) {
-      if (lowerContent.includes(phrase.toLowerCase())) {
-        // AI가 단독 단어로 쓰였는지 엄격하게 볼 수도 있지만 일단 포함 여부로 체크
-        // "AI" 같은 짧은 단어는 영단어 포함 가능성이 있으므로 정규식으로 단독 단어인지 확인
-        if (phrase === 'AI') {
-          if (/\bAI\b/i.test(generatedContent)) {
-            hasCriticalPhrase = true;
-            matchedPhrase = phrase;
-            break;
-          }
-        } else {
-          hasCriticalPhrase = true;
-          matchedPhrase = phrase;
-          break;
-        }
-      }
-    }
+    console.log(`[Generate Post Log] Selected Examples: ${selectedExamples.length}, Corrected Examples: ${correctedCount}, Target Length: ${targetLength || 'N/A'}, Generated Chars (No Spaces): ${countCharsWithoutSpaces(generatedContent)}`);
 
-    if (hasCriticalPhrase) {
-      console.error('Post-processing blocked content containing forbidden internal phrase:', matchedPhrase);
-      return new Response(JSON.stringify({ error: `생성된 원고에 금지된 내부 표현("${matchedPhrase}")이 포함되어 차단되었습니다. 다시 시도해주세요.` }), {
+    if (!validation.isValid) {
+      console.log(`[Generate Post Blocked] Reason: ${validation.reason}`);
+      return new Response(JSON.stringify({ error: validation.reason }), {
         status: 502,
         headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' },
       });
     }
 
-    // 10. Return strictly generatedContent JSON
     return new Response(JSON.stringify({ generatedContent }), {
       headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' },
     });
 
   } catch (error: any) {
-    console.error('Unexpected error:', error);
+    console.error('Unexpected error in generate-post:', error.message || error);
     return new Response(JSON.stringify({ error: '서버 내부 오류가 발생했습니다.' }), {
       status: 500,
       headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' },
     });
   }
-})
+});
