@@ -5,6 +5,7 @@ import { useExamplePosts } from '../hooks/useExamplePosts';
 import { useGeneratedPosts } from '../hooks/useGeneratedPosts';
 import * as examplePostApi from '../lib/examplePostApi';
 import * as generatedPostApi from '../lib/generatedPostApi';
+import { supabase } from '../lib/supabase';
 import { generateMockPost, createGeneratedPostDraft } from '../lib/generator';
 import { sanitizeFilename, downloadTextFile } from '../lib/utils';
 import type { PromptTemplate, GeneratedPost, GenerationInput, ExamplePost } from '../types';
@@ -32,6 +33,7 @@ export function GeneratorPage() {
   
   const { examplePosts, loading: examplesLoading, error: examplesError } = useExamplePosts(input.hospitalId || undefined);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [useMock, setUseMock] = useState(false);
 
   // 검색 및 더보기 관련 상태
   const [searchQuery, setSearchQuery] = useState('');
@@ -61,16 +63,66 @@ export function GeneratorPage() {
     setInput(finalInput);
     setKeywordInput(keywords.join(', '));
 
-    const mockResult = generateMockPost(finalInput, hospitals, examplePosts, promptTemplates);
-    const draftData = createGeneratedPostDraft(finalInput, mockResult);
-    
     setIsSubmitting(true);
     try {
+      let generatedContent = '';
+      
+      let mockResult: any = null;
+      if (useMock) {
+        // 개발용 Mock Fallback
+        mockResult = generateMockPost(finalInput, hospitals, examplePosts, promptTemplates);
+        generatedContent = mockResult.content;
+      } else {
+        const selectedHospital = hospitals.find(h => h.id === finalInput.hospitalId);
+        const selectedPrompt = promptTemplates.find(p => p.id === finalInput.promptTemplateId);
+        
+        const payload = {
+          hospital: selectedHospital,
+          hospitalPrompt: selectedPrompt?.content || '',
+          topic: finalInput.topic,
+          keywords: finalInput.keywords,
+          targetLength: finalInput.targetLength,
+          writingTone: finalInput.writingTone,
+          useQuote: finalInput.useQuote,
+          extraPrompt: finalInput.extraPrompt,
+          pattern: finalInput.pattern,
+          examplePosts: examplePosts,
+        };
+
+        const { data, error } = await supabase.functions.invoke('generate-post', {
+          body: payload
+        });
+
+        if (error) {
+          throw new Error(`Edge Function 호출 실패: ${error.message || '알 수 없는 오류'}`);
+        }
+        
+        if (data?.error) {
+          throw new Error(`AI 생성 오류: ${data.error}`);
+        }
+
+        generatedContent = data?.generatedContent || '';
+      }
+      
+      if (!generatedContent) {
+        throw new Error('생성된 본문이 없습니다.');
+      }
+      
+      const charCount = generatedContent.replace(/\s+/g, '').length;
+      const fakeMockResult = {
+        title: finalInput.topic || finalInput.keywords[0] || '안내',
+        content: generatedContent,
+        charCount,
+        usedKeywords: finalInput.keywords,
+        warnings: []
+      };
+
+      const draftData = createGeneratedPostDraft(finalInput, useMock ? mockResult : fakeMockResult);
       const savedDraft = await generatedPostApi.createGeneratedPost(draftData);
       setCurrentDraft(savedDraft);
       refetchHistory();
     } catch (err: any) {
-      alert(err.message || '생성 결과를 서버에 저장하지 못했습니다.');
+      alert(err.message || '생성 중 서버 오류가 발생했습니다.');
     } finally {
       setIsSubmitting(false);
     }
@@ -306,6 +358,19 @@ export function GeneratorPage() {
               onChange={e => setInput({...input, extraPrompt: e.target.value})}
             />
           </div>
+          
+          {/* 개발용 Mock 기능: 실제 서비스에서는 숨기거나 관리자만 표시하는 것을 권장 */}
+          <div className="space-y-2 lg:col-span-3 flex items-center justify-end mt-2">
+            <label className="flex items-center space-x-2 cursor-pointer text-slate-500 hover:text-slate-700">
+              <input 
+                type="checkbox"
+                className="w-4 h-4 rounded border-slate-300"
+                checked={useMock}
+                onChange={e => setUseMock(e.target.checked)}
+              />
+              <span className="text-xs font-medium">Mock 테스트 모드 (API 호출 안 함)</span>
+            </label>
+          </div>
         </div>
         
         <div className="mt-6 flex flex-col items-end gap-2">
@@ -317,7 +382,7 @@ export function GeneratorPage() {
             disabled={hospitals.length === 0 || examplesLoading || isSubmitting}
             className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-sm transition-colors disabled:opacity-50 disabled:bg-slate-400"
           >
-            {isSubmitting ? '생성 및 저장 중...' : examplesLoading ? '학습 데이터 불러오는 중...' : '블로그 초안 생성 (Mock)'}
+            {isSubmitting ? '생성 및 저장 중...' : examplesLoading ? '학습 데이터 불러오는 중...' : (useMock ? '블로그 초안 생성 (Mock)' : 'AI 블로그 초안 생성')}
           </button>
         </div>
       </div>
