@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { storage } from '../lib/storage';
 import { generateMockPost, createGeneratedPostDraft } from '../lib/generator';
 import type { Hospital, PromptTemplate, GeneratedPost, GenerationInput, ExamplePost } from '../types';
@@ -7,7 +7,9 @@ export function GeneratorPage() {
   const [hospitals, setHospitals] = useState<Hospital[]>([]);
   const [promptTemplates, setPromptTemplates] = useState<PromptTemplate[]>([]);
   const [examplePosts, setExamplePosts] = useState<ExamplePost[]>([]);
-  const [historyPosts, setHistoryPosts] = useState<GeneratedPost[]>([]);
+  
+  // 전체 히스토리 데이터를 유지 (검색/정렬용)
+  const [allHistoryPosts, setAllHistoryPosts] = useState<GeneratedPost[]>([]);
 
   const [input, setInput] = useState<GenerationInput>({
     hospitalId: '',
@@ -24,16 +26,25 @@ export function GeneratorPage() {
   const [keywordInput, setKeywordInput] = useState('');
   const [currentDraft, setCurrentDraft] = useState<GeneratedPost | null>(null);
 
+  // 검색 및 더보기 관련 상태
+  const [searchQuery, setSearchQuery] = useState('');
+  const [displayLimit, setDisplayLimit] = useState(5);
+
   useEffect(() => {
     setHospitals(storage.getHospitals());
     setPromptTemplates(storage.getPromptTemplates());
     setExamplePosts(storage.getExamplePosts());
-    setHistoryPosts(
-      storage.getGeneratedPosts()
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-        .slice(0, 5)
-    );
+    loadHistoryData();
   }, []);
+
+  const loadHistoryData = () => {
+    const posts = storage.getGeneratedPosts().sort((a, b) => {
+      const timeA = new Date(a.createdAt).getTime() || 0;
+      const timeB = new Date(b.createdAt).getTime() || 0;
+      return timeB - timeA;
+    });
+    setAllHistoryPosts(posts);
+  };
 
   const handleGenerate = () => {
     if (!input.hospitalId) return alert('병원을 선택해주세요.');
@@ -78,11 +89,7 @@ export function GeneratorPage() {
     }
     
     storage.setGeneratedPosts(allPosts);
-    setHistoryPosts(
-      allPosts
-        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
-        .slice(0, 5)
-    );
+    loadHistoryData();
     alert('초안이 저장되었습니다.');
   };
 
@@ -127,6 +134,39 @@ export function GeneratorPage() {
     });
     setKeywordInput(post.keywords.join(', '));
   };
+
+  const handleDeleteHistory = (id: string) => {
+    if (!confirm('정말로 이 기록을 삭제하시겠습니까?')) return;
+    
+    const allPosts = storage.getGeneratedPosts().filter(p => p.id !== id);
+    storage.setGeneratedPosts(allPosts);
+    
+    if (currentDraft?.id === id) {
+      setCurrentDraft(null);
+    }
+    
+    loadHistoryData();
+  };
+
+  // 검색 필터링 적용 (메모이제이션)
+  const filteredHistory = useMemo(() => {
+    if (!searchQuery.trim()) return allHistoryPosts;
+    
+    const query = searchQuery.toLowerCase();
+    return allHistoryPosts.filter(post => {
+      const hospitalName = hospitals.find(h => h.id === post.hospitalId)?.name || '';
+      return (
+        hospitalName.toLowerCase().includes(query) ||
+        (post.topic || '').toLowerCase().includes(query) ||
+        post.keywords.join(' ').toLowerCase().includes(query) ||
+        post.status.toLowerCase().includes(query) ||
+        post.generatedContent.toLowerCase().includes(query) ||
+        post.editedContent.toLowerCase().includes(query)
+      );
+    });
+  }, [allHistoryPosts, searchQuery, hospitals]);
+
+  const displayedHistory = filteredHistory.slice(0, displayLimit);
 
   return (
     <div className="space-y-6">
@@ -309,56 +349,114 @@ export function GeneratorPage() {
 
       {/* History Section */}
       <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-        <h2 className="text-lg font-bold text-slate-800 mb-4">최근 생성 히스토리 (최대 5건)</h2>
-        {historyPosts.length === 0 ? (
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 gap-4">
+          <h2 className="text-lg font-bold text-slate-800">최근 생성 히스토리</h2>
+          <div className="w-full sm:w-64">
+            <input 
+              type="text"
+              placeholder="검색어 입력 (병원, 주제, 키워드, 본문)"
+              className="w-full p-2 text-sm border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none"
+              value={searchQuery}
+              onChange={e => {
+                setSearchQuery(e.target.value);
+                setDisplayLimit(5); // 검색어 변경 시 더보기 초기화
+              }}
+            />
+          </div>
+        </div>
+        
+        {displayedHistory.length === 0 ? (
           <div className="p-8 text-center text-slate-500 bg-slate-50 rounded-lg border border-dashed border-slate-300">
-            최근 생성된 글이 없습니다.
+            {searchQuery ? '검색 결과가 없습니다.' : '생성된 히스토리가 없습니다.'}
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm text-slate-600">
-              <thead className="bg-slate-50 border-y border-slate-200 text-slate-700">
-                <tr>
-                  <th className="p-3 font-semibold">작성일</th>
-                  <th className="p-3 font-semibold">병원</th>
-                  <th className="p-3 font-semibold">주제/키워드</th>
-                  <th className="p-3 font-semibold">상태</th>
-                  <th className="p-3 font-semibold text-right">액션</th>
-                </tr>
-              </thead>
-              <tbody>
-                {historyPosts.map(post => {
-                  const hospital = hospitals.find(h => h.id === post.hospitalId);
-                  return (
-                    <tr key={post.id} className="border-b border-slate-100 hover:bg-slate-50 transition-colors">
-                      <td className="p-3">{new Date(post.createdAt).toLocaleDateString()}</td>
-                      <td className="p-3 font-medium text-slate-800">{hospital?.name || '알 수 없음'}</td>
-                      <td className="p-3 truncate max-w-xs" title={post.topic || post.keywords.join(', ')}>
-                        {post.topic || post.keywords.join(', ')}
-                      </td>
-                      <td className="p-3">
-                        <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
-                          post.status === 'published' ? 'bg-green-100 text-green-700' :
-                          post.status === 'learned' ? 'bg-teal-100 text-teal-700' :
-                          post.status === 'edited' ? 'bg-blue-100 text-blue-700' :
-                          'bg-slate-100 text-slate-700'
-                        }`}>
-                          {post.status.toUpperCase()}
-                        </span>
-                      </td>
-                      <td className="p-3 text-right">
-                        <button 
-                          onClick={() => loadHistory(post)}
-                          className="text-blue-600 hover:text-blue-800 font-medium px-3 py-1 hover:bg-blue-50 rounded transition-colors"
-                        >
-                          불러오기
-                        </button>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
+          <div className="space-y-4">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm text-slate-600">
+                <thead className="bg-slate-50 border-y border-slate-200 text-slate-700">
+                  <tr>
+                    <th className="p-3 font-semibold">생성일</th>
+                    <th className="p-3 font-semibold">병원명</th>
+                    <th className="p-3 font-semibold">주제/키워드</th>
+                    <th className="p-3 font-semibold">상태</th>
+                    <th className="p-3 font-semibold">글자수</th>
+                    <th className="p-3 font-semibold text-right">액션</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {displayedHistory.map(post => {
+                    const hospital = hospitals.find(h => h.id === post.hospitalId);
+                    const safeTime = new Date(post.createdAt).getTime();
+                    const dateStr = safeTime ? new Date(post.createdAt).toLocaleDateString() : '날짜 없음';
+                    
+                    return (
+                      <tr key={post.id} className="border-b border-slate-100 hover:bg-slate-50 transition-colors">
+                        <td className="p-3">{dateStr}</td>
+                        <td className="p-3 font-medium text-slate-800">{hospital?.name || '알 수 없음'}</td>
+                        <td className="p-3 max-w-xs">
+                          <div className="truncate font-medium text-slate-700" title={post.topic || '주제 없음'}>
+                            {post.topic || '주제 없음'}
+                          </div>
+                          <div className="truncate text-xs text-slate-500 mt-1" title={post.keywords.join(', ')}>
+                            {post.keywords.join(', ')}
+                          </div>
+                        </td>
+                        <td className="p-3">
+                          <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
+                            post.status === 'published' ? 'bg-green-100 text-green-700' :
+                            post.status === 'learned' ? 'bg-teal-100 text-teal-700' :
+                            post.status === 'edited' ? 'bg-blue-100 text-blue-700' :
+                            'bg-slate-100 text-slate-700'
+                          }`}>
+                            {post.status.toUpperCase()}
+                          </span>
+                        </td>
+                        <td className="p-3 text-xs">
+                          <div>원본: {post.charCountGenerated}자</div>
+                          {post.status !== 'draft' && <div className="text-blue-600">수정: {post.charCountEdited}자</div>}
+                        </td>
+                        <td className="p-3 text-right">
+                          <div className="flex justify-end gap-2">
+                            <button 
+                              onClick={() => loadHistory(post)}
+                              className="text-blue-600 hover:text-blue-800 font-medium px-2 py-1 hover:bg-blue-50 rounded transition-colors"
+                            >
+                              불러오기
+                            </button>
+                            <button 
+                              onClick={() => handleDeleteHistory(post.id)}
+                              className="text-red-500 hover:text-red-700 font-medium px-2 py-1 hover:bg-red-50 rounded transition-colors"
+                            >
+                              삭제
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination Controls */}
+            <div className="flex justify-center gap-3 mt-4">
+              {filteredHistory.length > displayLimit && (
+                <button 
+                  onClick={() => setDisplayLimit(prev => prev + 5)}
+                  className="px-6 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium text-sm rounded-lg transition-colors border border-slate-200"
+                >
+                  더보기 ({filteredHistory.length - displayLimit}개 남음)
+                </button>
+              )}
+              {displayLimit > 5 && (
+                <button 
+                  onClick={() => setDisplayLimit(5)}
+                  className="px-6 py-2 text-slate-500 hover:text-slate-700 font-medium text-sm rounded-lg transition-colors"
+                >
+                  접기
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
