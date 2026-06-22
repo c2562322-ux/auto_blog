@@ -54,6 +54,16 @@ const INITIAL_PROMPT_TEMPLATES: PromptTemplate[] = [
     isDefault: true,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
+  },
+  {
+    id: 'p_3',
+    name: '공통 블로그 작성 지침 (필독)',
+    description: '모든 생성 패턴에 적용하기 좋은 일반적인 SEO 최적화 및 톤앤매너 가이드라인',
+    content: '블로그 원고 작성 시 아래 지침을 최우선으로 따르세요.\n\n[필수 지침]\n- 모바일 환경에서 읽기 쉽도록 한 문단을 3~4줄 이내로 끊어주세요.\n- 과장 광고나 의료법 위반 요소("최초", "부작용 제로", "완치 보장" 등)는 절대 사용하지 마세요.\n- 글의 도입부는 독자의 흥미를 끌고, 결론부는 병원 내원으로 이어질 수 있도록 자연스럽게 작성하세요.',
+    category: 'common',
+    isDefault: true,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
   }
 ];
 
@@ -114,15 +124,42 @@ export const storage = {
   // === PromptTemplate Methods ===
   getPromptTemplates(): PromptTemplate[] {
     const data = getFromStorage<any[]>(STORAGE_KEYS.PROMPT_TEMPLATES, []);
+    
     if (data.length === 0) {
       setToStorage(STORAGE_KEYS.PROMPT_TEMPLATES, INITIAL_PROMPT_TEMPLATES);
       return INITIAL_PROMPT_TEMPLATES;
     }
+
+    let isModified = false;
+    const existingIds = new Set(data.map(p => p.id));
+    const mergedData = [...data];
+
+    // 누락된 기본 템플릿 보강 (id 기준)
+    for (const initialPrompt of INITIAL_PROMPT_TEMPLATES) {
+      if (!existingIds.has(initialPrompt.id)) {
+        mergedData.push(initialPrompt);
+        isModified = true;
+      }
+    }
+
     // 마이그레이션 로직
-    return data.map((p) => ({
-      ...p,
-      updatedAt: p.updatedAt ?? p.createdAt ?? new Date().toISOString(),
-    }));
+    const result = mergedData.map((p) => {
+      const needsUpdate = p.updatedAt == null;
+      if (needsUpdate) {
+        isModified = true;
+      }
+      return {
+        ...p,
+        updatedAt: p.updatedAt ?? p.createdAt ?? new Date().toISOString(),
+      };
+    });
+
+    // 변경사항이 있으면 localStorage 업데이트
+    if (isModified) {
+      setToStorage(STORAGE_KEYS.PROMPT_TEMPLATES, result);
+    }
+
+    return result;
   },
   setPromptTemplates(templates: PromptTemplate[]): void {
     setToStorage(STORAGE_KEYS.PROMPT_TEMPLATES, templates);

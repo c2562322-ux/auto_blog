@@ -4,11 +4,13 @@ import { StatCard } from './components/StatCard';
 import { GeneratorPage } from './pages/GeneratorPage';
 import { HospitalsPage } from './pages/HospitalsPage';
 import { ExamplesPage } from './pages/ExamplesPage';
+import { PromptsPage } from './pages/PromptsPage';
 
 const PAGE_TITLES: Record<string, string> = {
   dashboard: '대시보드',
   generator: '글 생성',
   hospitals: '병원 관리',
+  prompts: '프롬프트 관리',
   topics: '주제 관리',
   examples: '학습 글',
   history: '히스토리',
@@ -40,6 +42,8 @@ function App() {
         return <HospitalsPage />;
       case 'examples':
         return <ExamplesPage />;
+      case 'prompts':
+        return <PromptsPage />;
       default:
         // 선택된 페이지의 Placeholder 렌더링
         return (
