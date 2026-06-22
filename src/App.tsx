@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Layout } from './components/Layout';
 import { StatCard } from './components/StatCard';
 import { GeneratorPage } from './pages/GeneratorPage';
+import { HospitalsPage } from './pages/HospitalsPage';
 
 const PAGE_TITLES: Record<string, string> = {
   dashboard: '대시보드',
@@ -34,6 +35,8 @@ function App() {
         );
       case 'generator':
         return <GeneratorPage />;
+      case 'hospitals':
+        return <HospitalsPage />;
       default:
         // 선택된 페이지의 Placeholder 렌더링
         return (
