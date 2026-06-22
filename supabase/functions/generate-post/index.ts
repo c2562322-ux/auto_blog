@@ -120,9 +120,8 @@ function buildStyleProfile(examples: any[]): string {
 
   return [
     '1. 전체 뼈대: 썸네일' + (hasThumbnail ? ' 있음' : ' 포함 권장') + ', 사진 ' + avgPhotos + '개 내외, 인용구2) 활용 소제목 ' + avgQuotes2 + '개 내외, <지도>' + (hasMap ? ' 포함' : ' 포함 권장') + ', 해시태그' + (hasHashtag ? ' 포함' : ' 포함 권장'),
-    '2. 문단 호흡: 약 ' + avgParagraphs + '개 문단 구성. 사진과 사진 사이에 1~2개 문단씩 배치.',
+    '2. 문단 호흡: 약 ' + avgParagraphs + '개 문단 구성. 한 문단은 2~3문장으로 길고 밀도 있게 작성.',
     '3. 도입/전개/마무리: ',
-    '   - 현대인에게 자주 발생하는 같은 상투적 도입 금지. ',
     '   - 백과사전식 소제목 나열 금지. ',
     '   - 부드러운 설명체(~인데요, ~습니다)를 활용하여 자연스럽게 연결.'
   ].join('\n');
@@ -162,7 +161,7 @@ function getIssueDescription(issueCode: string): string {
     'map_hidden_missing': '<지도 및 의료법 히든>이 없습니다.',
     'map_missing': '<지도>가 없습니다.',
     'hashtag_missing': '해시태그가 없습니다.',
-    'top_quote_missing': '상단 <인용구>가 없습니다.',
+    'top_quote_missing': '상단 <인용구> 제목이 누락되었습니다.',
     'quote2_missing': '인용구2) 소제목이 부족합니다 (최소 3개 필요).',
     'internal_phrases': 'AI, 프롬프트, 시스템 등 내부 표현이 노출되었습니다.',
     'forbidden_words': '전문가, 정확한, 추천드립니다 등 주의/금지 표현이 포함되었습니다.'
@@ -218,8 +217,7 @@ function validateGeneratedContent(content: string, targetLength: number | undefi
     if (!issues.includes('internal_phrases')) issues.push('internal_phrases');
   }
 
-  // Check for strict medical forbidden words that missed natural replacement
-  const strictForbidden = ['전문가', '전문적인', '정확한', '즉각적인', '추천드립니다', '의료 기관', '의료기관'];
+  const strictForbidden = ['전문가', '전문적인', '정확한', '즉각적인', '추천드립니다', '의료 기관', '의료기관', '중요한 역할을 합니다'];
   for (const f of strictForbidden) {
     if (content.includes(f)) {
       issues.push('forbidden_words');
@@ -230,14 +228,22 @@ function validateGeneratedContent(content: string, targetLength: number | undefi
   return { isValid: issues.length === 0, issues, photoCount, quote2Count };
 }
 
-function enforceBlogTemplateScaffold(content: string, useQuote: boolean, keywords: string[]): string {
-  let lines = content.split('\n');
+function enforceFinalBlogStructure(content: string, options: { useQuote: boolean, keywords: string[], representativeKeyword: string }): string {
+  let lines = content.split('\n').map(l => l.trim());
   if (lines.length === 0) return content;
   
-  const titleLine = lines[0];
+  let titleIdx = lines.findIndex(l => l.length > 0);
+  if (titleIdx === -1) return content;
   
-  if (useQuote && !content.includes('<인용구>')) {
-    lines.splice(1, 0, '', '<인용구> ' + titleLine, '');
+  let title = lines[titleIdx];
+  title = title.replace(/^제목:\s*/i, '').replace(/^\[.*?\]\s*/, '');
+  lines[titleIdx] = title;
+  
+  if (options.useQuote) {
+    const hasTopQuote = lines.slice(0, 5).some(l => l.includes('<인용구>'));
+    if (!hasTopQuote) {
+      lines.splice(titleIdx + 1, 0, '', '<인용구> ' + title, '');
+    }
   }
   
   let newContent = lines.join('\n');
@@ -245,27 +251,21 @@ function enforceBlogTemplateScaffold(content: string, useQuote: boolean, keyword
   if (!newContent.includes('썸네일')) {
     const insertMatch = newContent.match(/(<인용구>.*?\n|^.*?\n)/);
     if (insertMatch) {
-      newContent = newContent.replace(insertMatch[0], insertMatch[0] + '\n썸네일\n\n');
+      newContent = newContent.replace(insertMatch[0], insertMatch[0] + '\n\n썸네일\n\n');
     }
   }
   
   if (!newContent.includes('사진1')) {
     const parts = newContent.split(/\n\s*\n/);
-    if (parts.length > 2) {
-      parts.splice(2, 0, '사진1');
-    } else {
-      parts.push('사진1');
-    }
+    if (parts.length > 2) parts.splice(2, 0, '사진1');
+    else parts.push('사진1');
     newContent = parts.join('\n\n');
   }
 
   if (!newContent.includes('사진2')) {
     const parts = newContent.split(/\n\s*\n/);
-    if (parts.length > 4) {
-      parts.splice(4, 0, '사진2');
-    } else {
-      parts.push('사진2');
-    }
+    if (parts.length > 4) parts.splice(4, 0, '사진2');
+    else parts.push('사진2');
     newContent = parts.join('\n\n');
   }
 
@@ -276,8 +276,7 @@ function enforceBlogTemplateScaffold(content: string, useQuote: boolean, keyword
     newContent += '\n\n<지도>';
   }
   if (!newContent.includes('#')) {
-    const defaultTag = keywords.length > 0 ? keywords[0] : '내과';
-    newContent += '\n\n#' + defaultTag;
+    newContent += '\n\n#' + options.representativeKeyword;
   }
   
   return newContent;
@@ -286,6 +285,8 @@ function enforceBlogTemplateScaffold(content: string, useQuote: boolean, keyword
 const GLOBAL_FORBIDDEN_RULES = [
   '[금지어 및 대체어 지침]',
   '아래 단어는 의료법 위반이나 어색함을 유발하므로 절대 쓰지 말고 우측 권장 표현으로 문맥에 맞게 자연스럽게 치환하세요.',
+  '- 중요한 역할을 합니다 -> 전반적인 흐름에 영향을 줍니다',
+  '- 중요합니다 -> 살펴야 합니다 / 필요한 과정입니다',
   '- 전문가 -> 의료진, 담당 의료진, 상담',
   '- 전문적인 -> 세심한, 체계적인',
   '- 전문 -> 집중, 세부 (예: 전문 진료 -> 집중 진료)',
@@ -293,8 +294,64 @@ const GLOBAL_FORBIDDEN_RULES = [
   '- 반드시 -> 가급적, 필요에 따라',
   '- 즉각적인 -> 빠른, 늦지 않은',
   '- 추천드립니다 -> 권해드립니다, 살펴보는 것이 좋습니다',
+  '- 상담해보는 것이 좋습니다 -> 상태를 확인해 보는 것이 좋습니다',
+  '- 치료 효과도 높아집니다 -> 관리 방향을 잡는 데 도움이 됩니다',
   '- 의료 기관, 의료기관에서 제공하는 -> 본원, 내과, 진료 공간, 곳'
 ].join('\n');
+
+const TITLE_RULES = [
+  '[제목 작성 규칙]',
+  '- 쉼표(,) 사용 절대 금지',
+  '- 금지 제목 패턴: 어떻게 알아볼까, 징후와 관리 방법, 알아야 할 점, 총정리, 관리 방법, 정보',
+  '- 권장 제목 패턴 (블로그형 어미): 어떻게 구분해야 할까, 반복된다면 살펴야 하는 이유, 체중 변화가 이어진다면, 필요한 신호를 살펴야',
+  '- 대표 키워드는 제목 앞쪽에 자연스럽게 배치'
+].join('\n');
+
+const INTRO_RULES = [
+  '[도입부 및 문단 밀도 작성 규칙]',
+  '- 금지 도입문: 갑상선 기능 이상에 대한 관심이 높아지고 있습니다, 많은 분들이 몸의 변화에 민감하게 반응하지만, 이번 글에서는, 현대인에게 자주 발생하는, 간과하기 쉬운 부분입니다, 다양한 증상이 나타날 수 있습니다.',
+  '- 권장 도입문: 계절, 피로, 체중 변화, 스트레스 등 현실적인 일상 상황에서 부드럽게 시작하세요. (예: 일교차가 커지거나 피로가 누적되는 시기에는 평소보다 몸이 무겁게 느껴지는 경우가 많습니다.)',
+  '- 첫 문단부터 키워드를 억지로 반복하지 말고 자연스럽게 연결하세요.',
+  '- 문단 밀도 강화: 한 문단은 되도록 2~3문장으로 구성하고, 단순 정보 나열이 아니라 "상황 설명과 이유"를 함께 작성하세요.',
+  '- 반복 금지: 문장 끝에 "필요합니다", "중요합니다"를 2번 이상 반복하지 마세요. 백과사전처럼 정의만 나열하지 마세요.'
+].join('\n');
+
+const SUBTITLE_RULES = [
+  '[소제목 작성 규칙]',
+  '- 가능하면 주요 섹션 시작 전에 "소제목) 주제 필요성" 형태의 라인을 선택적으로 포함하세요.',
+  '- 인용구2) 소제목은 최소 3개 이상 작성하며, 구체적이고 매력적인 블로그형으로 작성하세요.',
+  '- 나쁜 예: 몸이 보내는 신호에 주목하자, 검사로 확인할 수 있는 방법, 올바른 관리와 예방',
+  '- 좋은 예: 피로와 체중 변화로 살펴보는 이상 신호, 항진증과 저하증을 구분해야 하는 이유, 호르몬 수치를 확인하는 단계적 과정, 일상에서 놓치지 말아야 할 관리 습관',
+  '- "마무리" 라는 단독 소제목 절대 금지'
+].join('\n');
+
+function getTopicStructure(topic: string): string {
+  if (topic.includes('갑상선')) {
+    return [
+      '[갑상선 전용 섹션 전개 구조]',
+      '1. 도입: 피로, 체중 변화, 일교차, 스트레스 등 현실적 상황',
+      '2. 증상: 피로감, 체중 변화, 추위/더위 민감, 두근거림, 손 떨림, 생리 변화',
+      '3. 질환 구분: 기능 항진증, 저하증, 결절 차이점',
+      '4. 검사: 혈액검사, 초음파, 필요시 추가 검사',
+      '5. 관리: 생활습관, 식사, 스트레스, 정기 점검',
+      '6. 마무리: 성서내과 내원/점검 흐름으로 자연스럽게 연결'
+    ].join('\n');
+  } else if (topic.includes('대장') || topic.includes('내시경')) {
+    return [
+      '[내시경 전용 섹션 전개 구조]',
+      '1. 도입: 식습관, 배변 변화, 검진 부담감',
+      '2. 증상: 설사, 변비, 잔변감, 복부팽만, 혈변, 변 굵기 변화',
+      '3. 검사 필요성: 왜 미루면 안 되는지',
+      '4. 준비: 장정결제 복용 및 검사 준비 과정',
+      '5. 중요성: 조기 발견의 이점',
+      '6. 마무리: 편안한 검사 환경 안내'
+    ].join('\n');
+  }
+  return [
+    '[기본 섹션 전개 구조]',
+    '상황 설명 → 문제 인식 → 증상/검사/관리 → 조기 점검 권유 흐름을 따르세요.'
+  ].join('\n');
+}
 
 async function repairGeneratedContent(originalContent: string, issues: string[], apiKey: string, useQuote: boolean, maxTokens: number): Promise<string> {
   const repairPrompt = [
@@ -308,7 +365,7 @@ async function repairGeneratedContent(originalContent: string, issues: string[],
     '',
     '[필수 보강 형식 가이드]',
     '1. 제목 첫 줄 유지 (제목: 라벨 절대 금지)',
-    useQuote ? '2. <인용구> 제목 삽입' : '2. <인용구> 생략',
+    useQuote ? '2. <인용구> 제목 삽입 (반드시 첫 줄 제목 바로 아래 줄에 추가할 것)' : '2. <인용구> 생략',
     '3. 썸네일 삽입',
     '4. 본문에 사진1 ~ 사진6 적절히 분산 배치',
     useQuote ? '5. "인용구2) 소제목" 형태 최소 3개 추가 (기존 소제목을 인용구2로 변환)' : '',
@@ -337,7 +394,7 @@ async function repairGeneratedContent(originalContent: string, issues: string[],
   });
 
   if (!response.ok) {
-    return originalContent; // if repair fails, fallback to original
+    return originalContent; 
   }
 
   const data = await response.json();
@@ -448,7 +505,7 @@ serve(async (req: Request): Promise<Response> => {
       examplePosts
     } = payload;
 
-    const useQuote = payload.useQuote !== false; // Defaults to true if undefined
+    const useQuote = payload.useQuote !== false; 
 
     if (!hospital || !keywords || keywords.length === 0) {
       return new Response(JSON.stringify({ error: 'Missing required fields (hospital, keywords)' }), { status: 400, headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' } });
@@ -462,43 +519,36 @@ serve(async (req: Request): Promise<Response> => {
     const { selected: selectedExamples, correctedCount } = selectStyleExamples(examplePosts || []);
     const styleProfile = buildStyleProfile(selectedExamples);
     const styleSamples = buildStyleSamples(selectedExamples);
+    const inferredTopic = inferTopicFromKeywords(topic, keywords, hospital.name);
 
     let systemPrompt = [
       '아래 원고는 블로그에 바로 붙여넣는 최종 원고다.',
       '설명문, 분석문, JSON, 마크다운 코드블록, 내부 안내문 등은 일절 출력하지 말고, 오직 완성된 블로그 원고만 출력한다.',
       '',
+      TITLE_RULES,
+      '',
+      INTRO_RULES,
+      '',
+      getTopicStructure(inferredTopic),
+      '',
+      SUBTITLE_RULES,
+      '',
       '[필수 출력 구조 템플릿]',
       '1. 첫 줄 (제목): 반드시 첫 줄에 제목만 작성',
-      '   - 제목: 이라는 라벨 사용 절대 금지',
-      '   - [병원명] 형식의 대괄호 사용 절대 금지',
-      '   - 관리 방법, 알아야 할 점, 총정리, 가이드 등 교과서식 표현 금지',
-      '   - 키워드를 제목 앞쪽에 자연스럽게 배치',
-      '   - 권장 형식: 어떻게 구분해야 할까, 반복된다면, 살펴야 하는 이유 등 블로그형 어미 사용',
-      '   - 예: 성서내과 갑상선 기능 이상 어떻게 구분해야 할까, 피로감이 반복된다면 살펴야 하는 이유',
-      '',
       '2. 둘째 줄 (인용구):',
       useQuote ? '   - 반드시 <인용구> 제목 형태로 작성' : '   - 생략',
-      '',
       '3. 다음 줄 (썸네일):',
       '   썸네일',
-      '',
-      '4. 도입부: 2~3문단 작성 (현대인에게 자주 발생하는 같은 상투적 문구 금지)',
-      '',
-      '5. 중간 사진 자리 표시 (본문 곳곳에 분산):',
-      '   - 본문 문단 사이에 사진1, 사진2 ... 사진N 형태로 단독 줄에 배치',
-      '   - 사진1 ~ 사진6 까지 반드시 포함 요구 (자연스럽다면 사진9까지 허용)',
+      '4. 도입부: 2~3문단 작성',
+      '5. 중간 사진 자리 표시:',
+      '   - 본문 문단 사이에 사진1 ~ 사진6 형태로 단독 줄에 배치',
       '   - 사진과 사진 사이에 1~2개 문단씩 부드럽게 설명 전개',
-      '',
       '6. 본문 소제목:',
-      '   - 마무리, 갑상선의 역할과 기능 같은 백과사전식 소제목 절대 금지',
-      useQuote ? '   - 반드시 각 주요 소제목 앞에 인용구2) 소제목 형식 사용 (최소 3개 이상 작성)' : '   - 자연스러운 소제목 작성',
-      '   - 예시: 인용구2) 몸이 보내는 신호, 인용구2) 검사가 필요한 상황',
-      '',
+      useQuote ? '   - 주요 섹션 앞에는 소제목) 라인 추가' : '',
+      useQuote ? '   - 인용구2) 소제목 형식 최소 3개 이상 작성' : '   - 자연스러운 소제목 작성',
       '7. 원고 끝부분 (마무리 후):',
       '   <지도 및 의료법 히든>',
-      '   ',
       '   <지도>',
-      '   ',
       '   #키워드1 #키워드2',
       '',
       GLOBAL_FORBIDDEN_RULES
@@ -514,10 +564,8 @@ serve(async (req: Request): Promise<Response> => {
 
     if (hospital.forbiddenWords) {
       systemPrompt += '\n' + [
-        '[금칙어 처리 규칙]',
-        '※ 금지 단어: ' + hospital.forbiddenWords,
-        '- 위 단어는 결과물에 절대 나타나면 안 됩니다.',
-        '- 마스킹(***), 별표, [금칙어] 표시 등은 절대 사용하지 마세요.',
+        '[추가 금칙어 처리 규칙]',
+        '※ 병원 지정 금지 단어: ' + hospital.forbiddenWords,
         '- 자연스러운 다른 표현으로 치환하여 문맥이 이어지게 작성하세요.'
       ].join('\n') + '\n';
     }
@@ -526,22 +574,14 @@ serve(async (req: Request): Promise<Response> => {
       systemPrompt += '\n' + [
         '[학습글 기반 작성 설계도]',
         styleProfile,
-        '- 위 설계도의 구조를 새 주제에 맞게 재현하세요.'
+        '- 위 설계도의 문단 밀도와 호흡을 새 주제에 맞게 재현하세요.'
       ].join('\n') + '\n';
     }
 
-    systemPrompt += '\n' + [
-      '[일반 톤앤매너 규칙]',
-      '- 백과사전식 설명 금지. 이 기관은 필수적입니다, 건강상태를 체크해보세요 같은 딱딱한 톤 금지.',
-      '- ~인데요., ~습니다. 중심으로 부드럽게 권유하고 설명하는 자연스러운 톤 유지.'
-    ].join('\n') + '\n';
+    if (writingTone) systemPrompt += '\n- 작성 톤앤매너: ' + writingTone;
+    if (pattern) systemPrompt += '\n- 글 작성 패턴: ' + pattern;
+    if (extraPrompt) systemPrompt += '\n- 추가 요청사항: ' + extraPrompt;
 
-    if (writingTone) systemPrompt += '- 작성 톤앤매너: ' + writingTone + '\n';
-    if (pattern) systemPrompt += '- 글 작성 패턴: ' + pattern + '\n';
-    if (extraPrompt) systemPrompt += '- 추가 요청사항: ' + extraPrompt + '\n';
-
-    const inferredTopic = inferTopicFromKeywords(topic, keywords, hospital.name);
-    
     let userContent = [
       '[병원 기본 정보]',
       '이름: ' + hospital.name,
@@ -557,7 +597,7 @@ serve(async (req: Request): Promise<Response> => {
     ].filter(Boolean).join('\n') + '\n';
 
     if (selectedExamples.length > 0) {
-      userContent += styleSamples;
+      userContent += '\n' + styleSamples;
     }
 
     const calculatedMaxOutputTokens = targetLength && !isNaN(Number(targetLength)) ? Math.max(1000, Number(targetLength) * 3) : 2500;
@@ -575,25 +615,40 @@ serve(async (req: Request): Promise<Response> => {
     
     let validation = validateGeneratedContent(generatedContent, targetLength, useQuote);
     let warning = null;
-    
-    console.log('[Generate Post Log] useQuote: ' + useQuote + ', hasTopQuote: ' + generatedContent.includes('<인용구>') + ', quote2Count: ' + validation.quote2Count);
+    let isRepaired = false;
+    let isScaffolded = false;
 
     if (!validation.isValid) {
-      console.log('- 1st Validation Failed: ' + validation.issues.join(', '));
-      
-      // Attempt to repair via LLM
+      isRepaired = true;
       generatedContent = await repairGeneratedContent(generatedContent, validation.issues, openAiApiKey, useQuote, calculatedMaxOutputTokens);
       validation = validateGeneratedContent(generatedContent, targetLength, useQuote);
       
       if (!validation.isValid) {
-        console.log('- 2nd Validation Failed after repair. Enforcing scaffold.');
-        // Fallback to manual scaffold string replacements
-        generatedContent = enforceBlogTemplateScaffold(generatedContent, useQuote, keywords);
         warning = 'format_repaired';
       } else {
         warning = 'format_repaired_by_ai';
       }
     }
+
+    // 최종 안전 구조 보강 (제목 찌꺼기 제거, 인용구 강제 삽입 등)
+    const representativeKeyword = keywords.length > 0 ? keywords[0] : '내과';
+    const finalContent = enforceFinalBlogStructure(generatedContent, { useQuote, keywords, representativeKeyword });
+    if (finalContent !== generatedContent) {
+      isScaffolded = true;
+      generatedContent = finalContent;
+    }
+
+    console.log('[Generate Post Log] ' + [
+      'hasTopQuote: ' + generatedContent.includes('<인용구>'),
+      'quote2Count: ' + validation.quote2Count,
+      'photoCount: ' + validation.photoCount,
+      'hasThumbnail: ' + generatedContent.includes('썸네일'),
+      'hasMap: ' + generatedContent.includes('<지도>'),
+      'hasHashtag: ' + generatedContent.includes('#'),
+      'repaired: ' + isRepaired,
+      'scaffolded: ' + isScaffolded,
+      'final chars: ' + countCharsWithoutSpaces(generatedContent)
+    ].join(', '));
 
     const responsePayload: any = { generatedContent };
     if (warning) responsePayload.warning = warning;
