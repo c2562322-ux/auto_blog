@@ -15,8 +15,8 @@ const MENU_ITEMS = [
 
 export function Sidebar({ currentPage, onNavigate }: SidebarProps) {
   return (
-    <aside className="w-64 bg-slate-900 text-white flex flex-col min-h-screen">
-      <div className="p-6 border-b border-slate-800">
+    <aside className="w-48 sm:w-64 shrink-0 bg-slate-900 text-white flex flex-col h-screen overflow-y-auto">
+      <div className="p-6 border-b border-slate-800 shrink-0">
         <h1 className="text-xl font-bold text-blue-400">Auto Blog Writer</h1>
       </div>
       <nav className="flex-1 py-4">
