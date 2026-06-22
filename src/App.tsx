@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Layout } from './components/Layout';
+import { AuthGate } from './components/AuthGate';
+
 import { GeneratorPage } from './pages/GeneratorPage';
 import { HospitalsPage } from './pages/HospitalsPage';
 import { ExamplesPage } from './pages/ExamplesPage';
@@ -55,13 +57,15 @@ function App() {
   };
 
   return (
-    <Layout
-      currentPage={currentPage}
-      onNavigate={setCurrentPage}
-      pageTitle={PAGE_TITLES[currentPage] || '페이지'}
-    >
-      {renderPage()}
-    </Layout>
+    <AuthGate>
+      <Layout
+        currentPage={currentPage}
+        onNavigate={setCurrentPage}
+        pageTitle={PAGE_TITLES[currentPage] || '페이지'}
+      >
+        {renderPage()}
+      </Layout>
+    </AuthGate>
   );
 }
 
