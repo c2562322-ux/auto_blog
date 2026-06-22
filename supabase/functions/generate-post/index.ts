@@ -19,6 +19,18 @@ function countCharsWithoutSpaces(text: string): number {
   return text.replace(/\s+/g, '').length;
 }
 
+function inferTopicFromKeywords(topic: string, keywords: string[], hospitalName: string): string {
+  if (topic && topic.trim().length > 2) return topic.trim();
+  const primaryKeyword = keywords[0] || '';
+  if (!primaryKeyword) return '';
+
+  let inferred = primaryKeyword;
+  if (hospitalName) {
+    inferred = inferred.replace(new RegExp(hospitalName, 'g'), '').trim();
+  }
+  return inferred || primaryKeyword;
+}
+
 function selectStyleExamples(examplePosts: any[]) {
   if (!examplePosts || examplePosts.length === 0) {
     return { selected: [], correctedCount: 0 };
@@ -38,76 +50,158 @@ function selectStyleExamples(examplePosts: any[]) {
   };
 }
 
+function buildStructuredSample(ex: any): string {
+  const text = ex.content || '';
+  const lines = text.split('\n').map((l: string) => l.trim()).filter((l: string) => l.length > 0);
+  if (lines.length === 0) return '';
+
+  const title = lines[0];
+  const quote = lines.find((l: string) => l.includes('<인용구>')) || '';
+  const thumbnail = lines.find((l: string) => l.includes('썸네일')) || '';
+  const photos = lines.filter((l: string) => l.match(/^사진[0-9]+/));
+  const subtitles = lines.filter((l: string) => l.includes('인용구2)') || (l.length > 2 && l.length < 40 && l.match(/^[0-9]+[\.\)]|^\-|^[가-힣]+:/)));
+  const mapHidden = lines.find((l: string) => l.includes('<지도 및 의료법 히든>')) || '';
+  const map = lines.find((l: string) => l.includes('<지도>')) || '';
+  const tags = lines.find((l: string) => l.includes('#')) || '';
+
+  let intro = '';
+  for (let i = 1; i < lines.length; i++) {
+    if (!lines[i].includes('썸네일') && !lines[i].includes('<인용구>') && !lines[i].match(/^사진/)) {
+      intro = lines[i].substring(0, 100) + '...';
+      break;
+    }
+  }
+
+  const sampleArray = [
+    '[구조 요약 샘플]',
+    '첫 줄 제목: ' + title,
+    quote ? '인용구 라인: ' + quote : '',
+    thumbnail ? '썸네일 라인: ' + thumbnail : '',
+    photos.length > 0 ? '사진 배치 패턴: ' + photos.join(', ') : '',
+    subtitles.length > 0 ? '소제목 구조:\n - ' + subtitles.slice(0, 5).join('\n - ') : '',
+    mapHidden ? '마무리: ' + mapHidden : '',
+    map ? '지도: ' + map : '',
+    tags ? '해시태그: ' + tags : '',
+    intro ? '도입부 문단 예시: ' + intro : ''
+  ];
+
+  return sampleArray.filter(Boolean).join('\n') + '\n';
+}
+
 function buildStyleProfile(examples: any[]): string {
   if (examples.length === 0) return "분석할 학습글이 없습니다.";
 
-  let totalHeadings = 0;
+  let totalPhotos = 0;
+  let totalQuotes2 = 0;
   let totalParagraphs = 0;
-  let endingPatterns = new Set<string>();
+  let hasThumbnail = false;
+  let hasMap = false;
+  let hasHashtag = false;
 
   examples.forEach(ex => {
     const text = ex.content || '';
-    // 간단한 분석
-    const headings = text.split('\n').filter((l: string) => l.trim().match(/^[0-9]+[\.\)]|^\-|^[가-힣]+:/) || (l.length > 2 && l.length < 30 && !l.includes('다.')));
-    totalHeadings += headings.length;
+    const photos = text.match(/사진[0-9]+/g);
+    if (photos) totalPhotos += photos.length;
+    
+    const quotes2 = text.match(/인용구2\)/g);
+    if (quotes2) totalQuotes2 += quotes2.length;
+    
+    if (text.includes('썸네일')) hasThumbnail = true;
+    if (text.includes('<지도>')) hasMap = true;
+    if (text.includes('#')) hasHashtag = true;
     
     const paragraphs = text.split(/\n\s*\n/).filter((p: string) => p.trim().length > 0);
     totalParagraphs += paragraphs.length;
-
-    // 어미 추출 (단순화된 형태)
-    const matches = text.match(/([가-힣]+(습니다|요|다|까))[\.\?\!]/g);
-    if (matches) {
-      matches.forEach((m: string) => {
-        if (m.endsWith('습니다.')) endingPatterns.add('~습니다');
-        if (m.endsWith('요.') || m.endsWith('요?')) endingPatterns.add('~해요/요');
-        if (m.endsWith('다.')) endingPatterns.add('~이다/한다');
-        if (m.endsWith('까?')) endingPatterns.add('~입니까?');
-      });
-    }
   });
 
-  const avgHeadings = Math.max(1, Math.round(totalHeadings / examples.length));
+  const avgPhotos = Math.max(1, Math.round(totalPhotos / examples.length));
+  const avgQuotes2 = Math.max(1, Math.round(totalQuotes2 / examples.length));
   const avgParagraphs = Math.max(1, Math.round(totalParagraphs / examples.length));
-  const endings = Array.from(endingPatterns).join(', ') || '~습니다, ~요';
 
-  return `1. 전체 흐름: 약 ${avgParagraphs}개의 문단으로 구성되며, ${avgHeadings}개 내외의 소제목을 사용하여 내용 단락을 구분합니다.
-2. 문체 및 어미: 주로 ${endings} 형태의 어미 패턴을 사용합니다.
-3. 전개 방식: 병원의 특징이나 일반적인 의학 지식을 나열하기보다는, 학습글에 나타난 문장 호흡과 도입-본문-마무리 구성 방식을 모방하여 자연스럽게 전개합니다.
-4. 도입 및 제목: 학습글의 제목 길이와 뉘앙스를 참고하고, 도입부에서 시선을 끄는 방식을 구조적으로 따릅니다.`;
+  return [
+    '1. 전체 뼈대: 썸네일' + (hasThumbnail ? ' 있음' : ' 포함 권장') + ', 사진 ' + avgPhotos + '개 내외, 인용구2) 활용 소제목 ' + avgQuotes2 + '개 내외, <지도>' + (hasMap ? ' 포함' : ' 포함 권장') + ', 해시태그' + (hasHashtag ? ' 포함' : ' 포함 권장'),
+    '2. 문단 호흡: 약 ' + avgParagraphs + '개 문단 구성. 사진과 사진 사이에 1~2개 문단씩 배치.',
+    '3. 도입/전개/마무리: ',
+    '   - 현대인에게 자주 발생하는 같은 상투적 도입 금지. ',
+    '   - 백과사전식 소제목 나열 금지. ',
+    '   - 부드러운 설명체(~인데요, ~습니다)를 활용하여 자연스럽게 연결.'
+  ].join('\n');
 }
 
 function buildStyleSamples(examples: any[]): string {
   if (examples.length === 0) return "";
   
-  let sampleText = `\n[문체 및 구조 참고용 원문 샘플]\n아래 샘플들의 "구조, 문장 호흡, 제목 방식, 소제목 배치, 마무리 흐름"을 모방하세요.\n(※ 주의: 샘플의 내용/팩트를 절대 그대로 복제하거나 베끼지 마세요. 새로 주어지는 주제와 키워드에 맞게 창작하되 '형식과 스타일'만 반영해야 합니다.)\n\n`;
+  let sampleText = [
+    '',
+    '[블로그 업로드 원고 구조 샘플]',
+    '아래 샘플들의 "업로드 구조, 문단 호흡, 제목 방식, 사진 배치, 인용구 배치, 마무리 흐름"을 새 주제에 맞게 재현하세요.',
+    '(※ 주의: 문장을 그대로 베끼지 마세요.)',
+    ''
+  ].join('\n');
   
   const getSourceType = (post: any) => post.sourceType ?? post.source_type ?? 'original';
 
   examples.forEach((ex, idx) => {
     const type = getSourceType(ex);
-    // 긴 글 자르기 (앞에서 1000자 정도만)
-    const contentPreview = ex.content ? (ex.content.length > 1000 ? ex.content.substring(0, 1000) + '\n...[이하 생략]' : ex.content) : '';
-    
-    sampleText += `[문체 샘플 ${idx + 1} - ${type}]\n`;
-    if (ex.title) sampleText += `제목: ${ex.title}\n`;
-    if (ex.styleMemo || ex.style_memo) sampleText += `스타일 메모: ${ex.styleMemo || ex.style_memo}\n`;
-    sampleText += `본문 일부:\n${contentPreview}\n\n`;
+    sampleText += '--- 샘플 ' + (idx + 1) + ' (' + type + ') ---\n';
+    if (ex.title) sampleText += '(참고) 원본 제목: ' + ex.title + '\n';
+    sampleText += buildStructuredSample(ex) + '\n';
   });
 
   return sampleText;
 }
 
-function validateGeneratedContent(content: string, targetLength: number | undefined): { isValid: boolean; reason?: string } {
+function validateGeneratedContent(content: string, targetLength: number | undefined, useQuote: boolean): { isValid: boolean; reason?: string, photoCount: number, quote2Count: number } {
   const chars = countCharsWithoutSpaces(content);
-  
+  const photoCount = (content.match(/사진[0-9]+/g) || []).length;
+  const quote2Count = (content.match(/인용구2\)/g) || []).length;
+
   if (targetLength && !isNaN(Number(targetLength))) {
     const minLength = Number(targetLength) * 0.7;
     if (chars < minLength) {
-      return { isValid: false, reason: `생성 원고가 목표 분량의 70% 미만입니다. (공백 제외 ${chars}자)` };
+      return { isValid: false, reason: '생성 원고가 목표 분량의 70% 미만입니다. (공백 제외 ' + chars + '자)', photoCount, quote2Count };
     }
   } else {
     if (chars < 700) {
-      return { isValid: false, reason: `생성 원고가 너무 짧습니다. (공백 제외 ${chars}자 / 최소 700자)` };
+      return { isValid: false, reason: '생성 원고가 너무 짧습니다. (공백 제외 ' + chars + '자 / 최소 700자)', photoCount, quote2Count };
+    }
+  }
+
+  const lines = content.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+  
+  if (lines.length > 0 && lines[0].startsWith('제목:')) {
+    return { isValid: false, reason: '블로그 업로드용 형식이 아닙니다. 첫 줄이 "제목:"으로 시작합니다.', photoCount, quote2Count };
+  }
+  if (lines.length > 0 && lines[0].match(/^\[.*?\]/)) {
+    return { isValid: false, reason: '블로그 업로드용 형식이 아닙니다. 첫 줄 제목이 대괄호([병원명] 등)로 시작합니다.', photoCount, quote2Count };
+  }
+  
+  if (lines.some(l => l.replace(/인용구2\)/g, '').trim() === '마무리' || l === '마무리')) {
+    return { isValid: false, reason: '블로그 업로드용 형식이 아닙니다. "마무리"라는 소제목이 감지되었습니다.', photoCount, quote2Count };
+  }
+
+  if (!content.includes('썸네일')) {
+    return { isValid: false, reason: '블로그 업로드용 형식이 부족합니다. 썸네일 구성을 다시 생성해 주세요.', photoCount, quote2Count };
+  }
+  if (!content.includes('사진1')) {
+    return { isValid: false, reason: '블로그 업로드용 형식이 부족합니다. 사진1 구성을 다시 생성해 주세요.', photoCount, quote2Count };
+  }
+  if (!content.includes('사진2')) {
+    return { isValid: false, reason: '블로그 업로드용 형식이 부족합니다. 사진2 구성을 다시 생성해 주세요.', photoCount, quote2Count };
+  }
+  if (!content.includes('<지도>')) {
+    return { isValid: false, reason: '블로그 업로드용 형식이 부족합니다. <지도> 구성을 다시 생성해 주세요.', photoCount, quote2Count };
+  }
+  if (!content.includes('#')) {
+    return { isValid: false, reason: '블로그 업로드용 형식이 부족합니다. 해시태그 구성을 다시 생성해 주세요.', photoCount, quote2Count };
+  }
+
+  if (useQuote) {
+    if (!content.includes('<인용구>')) {
+      return { isValid: false, reason: 'useQuote=true 조건인데 <인용구>가 없습니다.', photoCount, quote2Count };
+    }
+    if (quote2Count < 2) {
+      return { isValid: false, reason: 'useQuote=true 조건인데 인용구2) 소제목이 부족합니다. (' + quote2Count + '개)', photoCount, quote2Count };
     }
   }
 
@@ -121,20 +215,20 @@ function validateGeneratedContent(content: string, targetLength: number | undefi
     if (lowerContent.includes(phrase.toLowerCase())) {
       if (phrase === 'AI') {
         if (/\bAI\b/i.test(content)) {
-          return { isValid: false, reason: `생성된 원고에 금지된 내부 표현("${phrase}")이 포함되었습니다.` };
+          return { isValid: false, reason: '생성된 원고에 금지된 내부 표현("' + phrase + '")이 포함되었습니다.', photoCount, quote2Count };
         }
       } else {
-        return { isValid: false, reason: `생성된 원고에 금지된 내부 표현("${phrase}")이 포함되었습니다.` };
+        return { isValid: false, reason: '생성된 원고에 금지된 내부 표현("' + phrase + '")이 포함되었습니다.', photoCount, quote2Count };
       }
     }
   }
 
-  return { isValid: true };
+  return { isValid: true, photoCount, quote2Count };
 }
 
 // --- Main Handler ---
 
-serve(async (req: Request) => {
+serve(async (req: Request): Promise<Response> => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeadersDefault });
   }
@@ -196,70 +290,105 @@ serve(async (req: Request) => {
       return new Response(JSON.stringify({ error: 'OPENAI_API_KEY is not set' }), { status: 500, headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' } });
     }
 
-    // --- Prepare Example Posts ---
     const { selected: selectedExamples, correctedCount } = selectStyleExamples(examplePosts || []);
     const styleProfile = buildStyleProfile(selectedExamples);
     const styleSamples = buildStyleSamples(selectedExamples);
 
-    // --- Construct Prompts (우선순위 준수) ---
-    // 1. 최우선 규칙: 병원 프롬프트
-    let systemPrompt = `아래 원고는 블로그에 바로 붙여넣는 최종 원고다.\n내부 설명 없이 원고만 출력한다.\n`;
+    let systemPrompt = [
+      '아래 원고는 블로그에 바로 붙여넣는 최종 원고다.',
+      '설명문, 분석문, JSON, 마크다운 코드블록, 내부 안내문 등은 일절 출력하지 말고, 오직 완성된 블로그 원고만 출력한다.',
+      '',
+      '[필수 출력 구조 템플릿]',
+      '1. 첫 줄 (제목): 반드시 첫 줄에 제목만 작성',
+      '   - 제목: 이라는 라벨 사용 절대 금지',
+      '   - [병원명] 형식의 대괄호 사용 절대 금지',
+      '   - 알아야 할 점, 총정리, 정보, 가이드 금지',
+      '   - 키워드를 제목 앞쪽에 자연스럽게 배치',
+      '   - 예: 성서내과 갑상선 기능 이상 어떻게 구분해야 할까, 피로감이 반복된다면 살펴야 하는 이유',
+      '',
+      '2. 둘째 줄 (인용구):',
+      useQuote ? '   - 반드시 <인용구> 제목 형태로 작성' : '   - 생략',
+      '',
+      '3. 다음 줄 (썸네일):',
+      '   썸네일',
+      '',
+      '4. 도입부: 2~3문단 작성 (현대인에게 자주 발생하는 같은 상투적 문구 금지)',
+      '',
+      '5. 중간 사진 자리 표시 (본문 곳곳에 분산):',
+      '   - 본문 문단 사이에 사진1, 사진2 ... 사진N 형태로 단독 줄에 배치',
+      '   - 최소 사진1 ~ 사진6 까지 반드시 포함 (자연스럽다면 사진9까지 허용)',
+      '   - 사진과 사진 사이에 1~2개 문단씩 부드럽게 설명 전개',
+      '',
+      '6. 본문 소제목:',
+      '   - 마무리, 갑상선의 역할과 기능 같은 백과사전식 소제목 절대 금지',
+      useQuote ? '   - 반드시 각 주요 소제목 앞에 인용구2) 소제목 형식 사용' : '   - 자연스러운 소제목 작성',
+      '',
+      '7. 원고 끝부분 (마무리 후):',
+      '   <지도 및 의료법 히든>',
+      '   ',
+      '   <지도>',
+      '   ',
+      '   #키워드1 #키워드2'
+    ].join('\n');
     
     if (hospitalPrompt) {
-      systemPrompt += `\n[최우선 병원별 작성 규칙]\n※ 이 규칙은 다른 일반 작성 규칙보다 무조건 우선합니다.\n${hospitalPrompt}\n`;
+      systemPrompt += '\n' + [
+        '[최우선 병원별 작성 규칙]',
+        '※ 이 규칙은 다른 일반 작성 규칙보다 무조건 우선합니다.',
+        hospitalPrompt
+      ].join('\n') + '\n';
     }
 
-    // 2. 금칙어
     if (hospital.forbiddenWords) {
-      systemPrompt += `\n[금칙어 처리 규칙]\n※ 금지 단어: ${hospital.forbiddenWords}\n`;
-      systemPrompt += `- 위 단어는 결과물에 절대 나타나면 안 됩니다.\n`;
-      systemPrompt += `- 마스킹(***), 별표, [금칙어] 표시 등은 절대 사용하지 마세요.\n`;
-      systemPrompt += `- 자연스러운 다른 표현으로 치환하여 문맥이 이어지게 작성하세요.\n`;
+      systemPrompt += '\n' + [
+        '[금칙어 처리 규칙]',
+        '※ 금지 단어: ' + hospital.forbiddenWords,
+        '- 위 단어는 결과물에 절대 나타나면 안 됩니다.',
+        '- 마스킹(***), 별표, [금칙어] 표시 등은 절대 사용하지 마세요.',
+        '- 자연스러운 다른 표현으로 치환하여 문맥이 이어지게 작성하세요.'
+      ].join('\n') + '\n';
     }
 
-    // 3. 학습글 스타일 설계도
     if (selectedExamples.length > 0) {
-      systemPrompt += `\n[학습글 기반 작성 설계도]\n${styleProfile}\n`;
-      systemPrompt += `- 위 설계도는 단순 참고용이 아니며, 실제 출력되는 원고의 구조를 결정하는 기준입니다.\n`;
+      systemPrompt += '\n' + [
+        '[학습글 기반 작성 설계도]',
+        styleProfile,
+        '- 위 설계도의 구조를 새 주제에 맞게 재현하세요.'
+      ].join('\n') + '\n';
     }
 
-    // 4. 일반 작성 규칙 (지시 강화)
-    systemPrompt += `\n[일반 작성 규칙]
-- 일반적인 병원 안내문처럼 쓰지 않는다.
-- "오늘은", "알아보겠습니다", "도움이 되셨길 바랍니다" 같은 상투문을 쓰지 않는다.
-- 제목부터 시작한다.
-`;
+    systemPrompt += '\n' + [
+      '[일반 톤앤매너 규칙]',
+      '- 백과사전식 설명 금지. 이 기관은 필수적입니다, 건강상태를 체크해보세요 같은 딱딱한 톤 금지.',
+      '- ~인데요., ~습니다. 중심으로 부드럽게 권유하고 설명하는 자연스러운 톤 유지.'
+    ].join('\n') + '\n';
 
-    if (useQuote) {
-      systemPrompt += `- 제목과 각 소제목 앞에 정확히 "인용구)"를 붙인다.\n`;
-    } else {
-      systemPrompt += `- 제목과 각 소제목 앞에 인용구 표기를 쓰지 않는다.\n`;
-    }
+    if (writingTone) systemPrompt += '- 작성 톤앤매너: ' + writingTone + '\n';
+    if (pattern) systemPrompt += '- 글 작성 패턴: ' + pattern + '\n';
+    if (extraPrompt) systemPrompt += '- 추가 요청사항: ' + extraPrompt + '\n';
 
-    if (writingTone) systemPrompt += `- 작성 톤앤매너: ${writingTone}\n`;
-    if (pattern) systemPrompt += `- 글 작성 패턴: ${pattern}\n`;
-    if (extraPrompt) systemPrompt += `- 추가 요청사항: ${extraPrompt}\n`;
-
-    // --- User Input ---
-    let userContent = `[병원 기본 정보]\n이름: ${hospital.name}\n진료과목: ${hospital.specialty}\n`;
-    const finalTopic = topic && topic.trim() !== '' ? topic : (keywords[0] || '');
-    userContent += `\n[주제]\n${finalTopic}\n`;
+    const inferredTopic = inferTopicFromKeywords(topic, keywords, hospital.name);
     
-    let keywordInstructions = `\n[포함할 키워드]\n${keywords.join(', ')}\n`;
-    if (targetLength && !isNaN(Number(targetLength))) {
-      keywordInstructions += `[목표 글자 수] 약 ${targetLength}자 내외\n`;
-    }
-    keywordInstructions += `(위 키워드들을 별도 목록으로 나열하지 말고, 본문 문장과 소제목 안에 자연스럽게 삽입하세요.)\n`;
-    userContent += keywordInstructions;
+    let userContent = [
+      '[병원 기본 정보]',
+      '이름: ' + hospital.name,
+      '진료과목: ' + hospital.specialty,
+      '',
+      '[주제]',
+      inferredTopic,
+      '',
+      '[포함할 키워드]',
+      keywords.join(', '),
+      targetLength && !isNaN(Number(targetLength)) ? '[목표 글자 수] 약 ' + targetLength + '자 내외' : '',
+      '(위 키워드들을 제목과 해시태그에 반드시 포함하고, 본문과 소제목 안에도 자연스럽게 삽입하세요.)'
+    ].filter(Boolean).join('\n') + '\n';
 
-    // 추가 샘플 원문
     if (selectedExamples.length > 0) {
       userContent += styleSamples;
     }
 
     const calculatedMaxOutputTokens = targetLength && !isNaN(Number(targetLength)) ? Math.max(1000, Number(targetLength) * 3) : 2500;
 
-    // --- OpenAI API Call ---
     const requestBody = {
       model: OPENAI_MODEL,
       instructions: systemPrompt,
@@ -272,7 +401,7 @@ serve(async (req: Request) => {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': `Bearer ${openAiApiKey}`,
+        'Authorization': 'Bearer ' + openAiApiKey,
       },
       body: JSON.stringify(requestBody),
     });
@@ -280,7 +409,7 @@ serve(async (req: Request) => {
     if (!openAiResponse.ok) {
       const errorText = await openAiResponse.text();
       console.error('OpenAI API Error (Status):', openAiResponse.status);
-      return new Response(JSON.stringify({ error: `OpenAI API 오류: ${openAiResponse.statusText}` }), {
+      return new Response(JSON.stringify({ error: 'OpenAI API 오류: ' + openAiResponse.statusText }), {
         status: 502,
         headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' },
       });
@@ -310,13 +439,12 @@ serve(async (req: Request) => {
 
     generatedContent = generatedContent.trim();
     
-    // --- Validation ---
-    const validation = validateGeneratedContent(generatedContent, targetLength);
+    const validation = validateGeneratedContent(generatedContent, targetLength, useQuote);
     
-    console.log(`[Generate Post Log] Selected Examples: ${selectedExamples.length}, Corrected Examples: ${correctedCount}, Target Length: ${targetLength || 'N/A'}, Generated Chars (No Spaces): ${countCharsWithoutSpaces(generatedContent)}`);
+    console.log('[Generate Post Log] Selected: ' + selectedExamples.length + ', Corrected: ' + correctedCount + ', Photos: ' + validation.photoCount + ', Quote2: ' + validation.quote2Count + ', TargetLen: ' + (targetLength || 'N/A') + ', Chars: ' + countCharsWithoutSpaces(generatedContent));
 
     if (!validation.isValid) {
-      console.log(`[Generate Post Blocked] Reason: ${validation.reason}`);
+      console.log('- Validation Failed: ' + validation.reason);
       return new Response(JSON.stringify({ error: validation.reason }), {
         status: 502,
         headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' },
