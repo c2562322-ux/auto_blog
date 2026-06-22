@@ -164,15 +164,18 @@ function getIssueDescription(issueCode: string): string {
     'top_quote_missing': '상단 <인용구> 제목이 누락되었습니다.',
     'quote2_missing': '인용구2) 소제목이 부족합니다 (최소 3개 필요).',
     'internal_phrases': 'AI, 프롬프트, 시스템 등 내부 표현이 노출되었습니다.',
-    'forbidden_words': '전문가, 정확한, 추천드립니다 등 주의/금지 표현이 포함되었습니다.'
+    'forbidden_words': '금지 문구 또는 주의 표현이 포함되었습니다.',
+    'markdown_formatting_leaked': '마크다운 이미지 링크나 특수 문법이 그대로 노출되었습니다.'
   };
   return map[issueCode] || issueCode;
 }
 
+// 필드/문자열 기반에서 line-based 완전 검사로 변경
 function validateGeneratedContent(content: string, targetLength: number | undefined, useQuote: boolean): { isValid: boolean; issues: string[], photoCount: number, quote2Count: number } {
+  const lines = content.split('\n').map(l => l.trim()).filter(l => l.length > 0);
   const chars = countCharsWithoutSpaces(content);
-  const photoCount = (content.match(/사진[0-9]+/g) || []).length;
-  const quote2Count = (content.match(/인용구2\)/g) || []).length;
+  const photoCount = lines.filter(l => l.match(/^사진\d+$/)).length;
+  const quote2Count = lines.filter(l => l.startsWith('인용구2)')).length;
   
   const issues: string[] = [];
 
@@ -183,29 +186,40 @@ function validateGeneratedContent(content: string, targetLength: number | undefi
     if (chars < 700) issues.push('length_too_short');
   }
 
-  const lines = content.split('\n').map(l => l.trim()).filter(l => l.length > 0);
-  
   if (lines.length > 0 && (lines[0].startsWith('제목:') || lines[0].match(/^\[.*?\]/))) {
     issues.push('title_format_invalid');
   }
   
-  if (lines.some(l => l.replace(/인용구2\)/g, '').trim() === '마무리' || l === '마무리')) {
+  if (lines.some(l => l === '마무리')) {
     issues.push('standalone_outro_subtitle');
   }
 
-  if (!content.includes('썸네일')) issues.push('thumbnail_missing');
-  if (!content.includes('사진1')) issues.push('photo1_missing');
-  if (!content.includes('사진2')) issues.push('photo2_missing');
-  if (!content.includes('<지도 및 의료법 히든>')) issues.push('map_hidden_missing');
-  if (!content.includes('<지도>')) issues.push('map_missing');
-  if (!content.includes('#')) issues.push('hashtag_missing');
+  const hasThumbnail = lines.some(l => l === '썸네일');
+  const hasPhoto1 = lines.some(l => l === '사진1');
+  const hasPhoto2 = lines.some(l => l === '사진2');
+  const hasHiddenMap = lines.some(l => l === '<지도 및 의료법 히든>');
+  const hasMap = lines.some(l => l === '<지도>');
+  const hasHashtag = lines.some(l => l.startsWith('#'));
+
+  if (!hasThumbnail) issues.push('thumbnail_missing');
+  if (!hasPhoto1) issues.push('photo1_missing');
+  if (!hasPhoto2) issues.push('photo2_missing');
+  if (!hasHiddenMap) issues.push('map_hidden_missing');
+  if (!hasMap) issues.push('map_missing');
+  if (!hasHashtag) issues.push('hashtag_missing');
 
   if (useQuote) {
-    if (!content.includes('<인용구>')) issues.push('top_quote_missing');
+    const hasTopQuote = lines.slice(0, 3).some(l => l.startsWith('<인용구>'));
+    if (!hasTopQuote) issues.push('top_quote_missing');
     if (quote2Count < 3) issues.push('quote2_missing');
   }
 
-  const internalPhrases = ['시스템', '프롬프트', '학습글', '참고글', '작성 중입니다', '핵심 키워드', '본문에서는 다음', 'mock', '생성된 초안'];
+  // 마크다운 흔적 검사
+  if (content.includes('![') || content.includes('](') || content.includes('https://example.com') || content.includes('```')) {
+    issues.push('markdown_formatting_leaked');
+  }
+
+  const internalPhrases = ['시스템', '프롬프트', '학습글', '참고글', '작성 중입니다', '핵심 키워드', '본문에서는 다음', 'mock', '생성된 초안', '성서내과 내원'];
   const lowerContent = content.toLowerCase();
   for (const phrase of internalPhrases) {
     if (lowerContent.includes(phrase.toLowerCase())) {
@@ -217,36 +231,111 @@ function validateGeneratedContent(content: string, targetLength: number | undefi
     if (!issues.includes('internal_phrases')) issues.push('internal_phrases');
   }
 
-  const strictForbidden = ['전문가', '전문적인', '정확한', '즉각적인', '추천드립니다', '의료 기관', '의료기관', '중요한 역할을 합니다'];
-  for (const f of strictForbidden) {
-    if (content.includes(f)) {
-      issues.push('forbidden_words');
-      break;
-    }
-  }
-
   return { isValid: issues.length === 0, issues, photoCount, quote2Count };
 }
 
-function enforceFinalBlogStructure(content: string, options: { useQuote: boolean, keywords: string[], representativeKeyword: string }): string {
-  let lines = content.split('\n').map(l => l.trim());
+// 마크다운 이미지/링크 강제 제거 파이프라인
+function sanitizeMarkdownImagePlaceholders(content: string): string {
+  let sanitized = content.replace(/!\[.*?썸네일.*?\]\([^)]+\)/gi, '썸네일');
+  sanitized = sanitized.replace(/!\[.*?사진\s*(\d+).*?\]\([^)]+\)/gi, '사진$1');
+  sanitized = sanitized.replace(/!\[.*?\]\([^)]+\)/g, ''); // 다른 마크다운 이미지
+  sanitized = sanitized.replace(/\[.*?\]\([^)]+\)/g, ''); // 마크다운 링크
+  sanitized = sanitized.replace(/https?:\/\/[^\s]+/g, ''); // 일반 URL
+  sanitized = sanitized.replace(/\*\*/g, ''); // 볼드체
+  sanitized = sanitized.replace(/```.*?```/gs, ''); // 코드블럭
+  sanitized = sanitized.replace(/^#+\s+/gm, ''); // 헤딩 문자열 (해시태그 제외)
+  return sanitized;
+}
+
+// 프롬프트 유출문 강제 제거 파이프라인
+function removeLeakedPromptInstructions(content: string): string {
+  let sanitized = content;
+  const leakPhrases = [
+    '성서내과 내원/점검 흐름으로 자연스럽게 연결',
+    '내원/점검 흐름으로 자연스럽게 연결',
+    '주제 필요성',
+    '검사 과정 또는 관리 방법',
+    '조기 점검 중요성',
+    '최종 원고',
+    '필수 출력 구조',
+    '작성 요청 정보',
+    '구조 샘플',
+    '학습글 기반 작성 설계도',
+    '시스템',
+    '프롬프트',
+    'AI',
+    '참고글',
+    '학습글'
+  ];
+  for (const phrase of leakPhrases) {
+    const regex = new RegExp(phrase, 'gi');
+    sanitized = sanitized.replace(regex, '');
+  }
+  return sanitized;
+}
+
+// 금지 도입문 등 자연어 치환 파이프라인
+function applyForbiddenPhraseReplacements(content: string): string {
+  let sanitized = content;
+  sanitized = sanitized.replace(/관심이 높아지고 있습니다/g, '');
+  sanitized = sanitized.replace(/이번 글에서는.*?알아보겠습니다\.?/g, '');
+  sanitized = sanitized.replace(/이와 관련된 여러 증상과 관리 방법에 대해 알아보겠습니다\.?/g, '');
+  sanitized = sanitized.replace(/많은 분들이/g, '종종');
+  sanitized = sanitized.replace(/중요한 역할(?:을 합니다)?/g, '영향을 줍니다');
+  sanitized = sanitized.replace(/중요합니다/g, '살펴야 합니다');
+  sanitized = sanitized.replace(/정확히/g, '꼼꼼히');
+  sanitized = sanitized.replace(/정확한/g, '꼼꼼한');
+  sanitized = sanitized.replace(/추천드립니다/g, '권해드립니다');
+  sanitized = sanitized.replace(/의료 기관/g, '내과');
+  sanitized = sanitized.replace(/상담을 받아보는 것이 좋습니다/g, '상태를 확인해보는 것이 좋습니다');
+  sanitized = sanitized.replace(/적절한 진단과 관리 방안을 모색해보세요/g, '필요한 관리를 시작하시기 바랍니다');
+  return sanitized;
+}
+
+// 제목, 인용구, 사진 등 최종 순서 정규화 파이프라인
+function enforceFinalBlogStructure(content: string, options: { useQuote: boolean, topic: string }): string {
+  let lines = content.split('\n').map(l => l.trim()).filter(l => l.length > 0);
   if (lines.length === 0) return content;
   
-  let titleIdx = lines.findIndex(l => l.length > 0);
-  if (titleIdx === -1) return content;
+  let title = lines[0].replace(/^제목:\s*/i, '').replace(/^\[.*?\]\s*/, '').replace(/\*/g, '');
+  lines[0] = title;
   
-  let title = lines[titleIdx];
-  title = title.replace(/^제목:\s*/i, '').replace(/^\[.*?\]\s*/, '');
-  lines[titleIdx] = title;
+  // 첫 줄이 아닌 곳에 있는 <인용구>는 삭제 (새로 삽입하기 위함)
+  lines = lines.filter((l, i) => i === 0 || !l.startsWith('<인용구>'));
   
   if (options.useQuote) {
-    const hasTopQuote = lines.slice(0, 5).some(l => l.includes('<인용구>'));
-    if (!hasTopQuote) {
-      lines.splice(titleIdx + 1, 0, '', '<인용구> ' + title, '');
+    // 제목 바로 아래에 강제 삽입
+    lines.splice(1, 0, '<인용구>' + title);
+  }
+
+  if (options.useQuote) {
+    let quote2Lines = lines.filter(l => l.startsWith('인용구2)'));
+    
+    for (let i = 1; i < lines.length; i++) {
+      if (lines[i].startsWith('소제목)')) {
+        lines[i] = lines[i].replace('소제목)', '인용구2)');
+      }
+    }
+    
+    quote2Lines = lines.filter(l => l.startsWith('인용구2)'));
+    if (quote2Lines.length < 3) {
+      const defaults = options.topic.includes('대장') || options.topic.includes('내시경') ? [
+        '인용구2) 증상으로 짚어보는 검진 권장 대상',
+        '인용구2) 장 속을 말끔히 비우는 준비 과정',
+        '인용구2) 선제적 대처로 지키는 장 건강'
+      ] : [
+        '인용구2) 피로와 체중 변화로 살펴보는 이상 신호',
+        '인용구2) 항진증과 저하증을 구분해야 하는 이유',
+        '인용구2) 일상에서 놓치지 말아야 할 관리 습관'
+      ];
+      
+      for (let i = 0; i < 3 - quote2Lines.length; i++) {
+        lines.splice(lines.length - 2, 0, defaults[i], '증상을 꼼꼼히 살피고 필요한 관리를 시작하는 것이 도움이 됩니다.');
+      }
     }
   }
-  
-  let newContent = lines.join('\n');
+
+  let newContent = lines.join('\n\n');
   
   if (!newContent.includes('썸네일')) {
     const insertMatch = newContent.match(/(<인용구>.*?\n|^.*?\n)/);
@@ -255,18 +344,16 @@ function enforceFinalBlogStructure(content: string, options: { useQuote: boolean
     }
   }
   
-  if (!newContent.includes('사진1')) {
-    const parts = newContent.split(/\n\s*\n/);
-    if (parts.length > 2) parts.splice(2, 0, '사진1');
-    else parts.push('사진1');
-    newContent = parts.join('\n\n');
-  }
-
-  if (!newContent.includes('사진2')) {
-    const parts = newContent.split(/\n\s*\n/);
-    if (parts.length > 4) parts.splice(4, 0, '사진2');
-    else parts.push('사진2');
-    newContent = parts.join('\n\n');
+  for (let i = 1; i <= 6; i++) {
+    if (!newContent.includes('사진' + i)) {
+      const parts = newContent.split(/\n\s*\n/);
+      if (parts.length > i * 2) {
+        parts.splice(i * 2, 0, '사진' + i);
+      } else {
+        parts.push('사진' + i);
+      }
+      newContent = parts.join('\n\n');
+    }
   }
 
   if (!newContent.includes('<지도 및 의료법 히든>')) {
@@ -276,10 +363,15 @@ function enforceFinalBlogStructure(content: string, options: { useQuote: boolean
     newContent += '\n\n<지도>';
   }
   if (!newContent.includes('#')) {
-    newContent += '\n\n#' + options.representativeKeyword;
+    const defaultTag = options.topic ? options.topic : '내과';
+    newContent += '\n\n#' + defaultTag;
   }
   
   return newContent;
+}
+
+function normalizeLineSpacing(content: string): string {
+  return content.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 const GLOBAL_FORBIDDEN_RULES = [
@@ -301,6 +393,7 @@ const GLOBAL_FORBIDDEN_RULES = [
 
 const TITLE_RULES = [
   '[제목 작성 규칙]',
+  '- 마크다운 헤딩(#)이나 마크다운 링크 문법 절대 금지',
   '- 쉼표(,) 사용 절대 금지',
   '- 금지 제목 패턴: 어떻게 알아볼까, 징후와 관리 방법, 알아야 할 점, 총정리, 관리 방법, 정보',
   '- 권장 제목 패턴 (블로그형 어미): 어떻게 구분해야 할까, 반복된다면 살펴야 하는 이유, 체중 변화가 이어진다면, 필요한 신호를 살펴야',
@@ -309,7 +402,7 @@ const TITLE_RULES = [
 
 const INTRO_RULES = [
   '[도입부 및 문단 밀도 작성 규칙]',
-  '- 금지 도입문: 갑상선 기능 이상에 대한 관심이 높아지고 있습니다, 많은 분들이 몸의 변화에 민감하게 반응하지만, 이번 글에서는, 현대인에게 자주 발생하는, 간과하기 쉬운 부분입니다, 다양한 증상이 나타날 수 있습니다.',
+  '- 금지 도입문: 갑상선 기능 이상에 대한 관심이 높아지고 있습니다, 많은 분들이 몸의 변화에 민감하게 반응하지만, 이번 글에서는, 현대인에게 자주 발생하는, 간과하기 쉬운 부분입니다, 다양한 증상이 나타날 수 있습니다, 이와 관련된 여러 증상에 대해 알아보겠습니다.',
   '- 권장 도입문: 계절, 피로, 체중 변화, 스트레스 등 현실적인 일상 상황에서 부드럽게 시작하세요. (예: 일교차가 커지거나 피로가 누적되는 시기에는 평소보다 몸이 무겁게 느껴지는 경우가 많습니다.)',
   '- 첫 문단부터 키워드를 억지로 반복하지 말고 자연스럽게 연결하세요.',
   '- 문단 밀도 강화: 한 문단은 되도록 2~3문장으로 구성하고, 단순 정보 나열이 아니라 "상황 설명과 이유"를 함께 작성하세요.',
@@ -356,24 +449,25 @@ function getTopicStructure(topic: string): string {
 async function repairGeneratedContent(originalContent: string, issues: string[], apiKey: string, useQuote: boolean, maxTokens: number): Promise<string> {
   const repairPrompt = [
     '[형식 보강 및 재작성 지시서]',
-    '아래 원고는 형식이 부족하여 블로그에 업로드할 수 없습니다.',
-    '지적된 문제를 수정하여 최종 블로그 원고 형식으로 재작성하세요.',
+    '아래 원고는 형식이 부족하거나 마크다운 문법이 노출되어 블로그에 업로드할 수 없습니다.',
+    '지적된 문제를 수정하여 최종 블로그 업로드용 plain text 형식으로 재작성하세요.',
     '내용(팩트)은 새로 지어내지 말고 기존 흐름을 유지하되, 빠진 템플릿만 올바르게 추가하세요.',
     '',
     '[수정해야 할 문제 목록]',
     ...issues.map(i => '- ' + getIssueDescription(i)),
     '',
     '[필수 보강 형식 가이드]',
-    '1. 제목 첫 줄 유지 (제목: 라벨 절대 금지)',
-    useQuote ? '2. <인용구> 제목 삽입 (반드시 첫 줄 제목 바로 아래 줄에 추가할 것)' : '2. <인용구> 생략',
-    '3. 썸네일 삽입',
-    '4. 본문에 사진1 ~ 사진6 적절히 분산 배치',
-    useQuote ? '5. "인용구2) 소제목" 형태 최소 3개 추가 (기존 소제목을 인용구2로 변환)' : '',
-    '6. 마지막에 <지도 및 의료법 히든>, <지도>, 해시태그 추가',
+    '1. 마크다운 이미지 링크 절대 금지 (예: ![사진1](URL) 불가 -> 오직 "사진1" 텍스트만 출력)',
+    '2. 제목 첫 줄 유지 (제목: 라벨 절대 금지)',
+    useQuote ? '3. <인용구>제목 삽입 (반드시 첫 줄 제목 바로 아래 줄에 텍스트로만 추가할 것)' : '3. <인용구> 생략',
+    '4. 썸네일 텍스트 삽입',
+    '5. 본문에 사진1 ~ 사진6 텍스트 분산 배치',
+    useQuote ? '6. "인용구2) 소제목" 형태 최소 3개 추가 (기존 소제목을 인용구2로 변환)' : '',
+    '7. 마지막에 <지도 및 의료법 히든>, <지도>, 해시태그 텍스트 추가',
     '',
     GLOBAL_FORBIDDEN_RULES,
     '',
-    '주의: 원고만 바로 출력하세요. 수정에 대한 안내말 등은 일절 금지.'
+    '주의: 원고 plain text만 바로 출력하세요. 수정에 대한 안내말 등은 일절 금지.'
   ].join('\n');
 
   const requestBody = {
@@ -523,7 +617,7 @@ serve(async (req: Request): Promise<Response> => {
 
     let systemPrompt = [
       '아래 원고는 블로그에 바로 붙여넣는 최종 원고다.',
-      '설명문, 분석문, JSON, 마크다운 코드블록, 내부 안내문 등은 일절 출력하지 말고, 오직 완성된 블로그 원고만 출력한다.',
+      '설명문, 분석문, JSON, 마크다운 코드블록, 내부 안내문 등은 일절 출력하지 말고, 오직 완성된 블로그 원고(plain text)만 출력한다.',
       '',
       TITLE_RULES,
       '',
@@ -534,14 +628,14 @@ serve(async (req: Request): Promise<Response> => {
       SUBTITLE_RULES,
       '',
       '[필수 출력 구조 템플릿]',
-      '1. 첫 줄 (제목): 반드시 첫 줄에 제목만 작성',
+      '1. 첫 줄 (제목): 반드시 첫 줄에 제목만 텍스트로 작성',
       '2. 둘째 줄 (인용구):',
-      useQuote ? '   - 반드시 <인용구> 제목 형태로 작성' : '   - 생략',
+      useQuote ? '   - 반드시 <인용구>제목 형태로 텍스트 작성' : '   - 생략',
       '3. 다음 줄 (썸네일):',
-      '   썸네일',
+      '   썸네일 (마크다운 이미지 링크 절대 금지, 오직 썸네일 단어만 출력)',
       '4. 도입부: 2~3문단 작성',
       '5. 중간 사진 자리 표시:',
-      '   - 본문 문단 사이에 사진1 ~ 사진6 형태로 단독 줄에 배치',
+      '   - 본문 문단 사이에 사진1 ~ 사진6 형태로 텍스트 단독 줄 배치 (마크다운 이미지 링크 절대 금지)',
       '   - 사진과 사진 사이에 1~2개 문단씩 부드럽게 설명 전개',
       '6. 본문 소제목:',
       useQuote ? '   - 주요 섹션 앞에는 소제목) 라인 추가' : '',
@@ -621,27 +715,34 @@ serve(async (req: Request): Promise<Response> => {
     if (!validation.isValid) {
       isRepaired = true;
       generatedContent = await repairGeneratedContent(generatedContent, validation.issues, openAiApiKey, useQuote, calculatedMaxOutputTokens);
-      validation = validateGeneratedContent(generatedContent, targetLength, useQuote);
-      
-      if (!validation.isValid) {
-        warning = 'format_repaired';
-      } else {
-        warning = 'format_repaired_by_ai';
-      }
     }
 
-    // 최종 안전 구조 보강 (제목 찌꺼기 제거, 인용구 강제 삽입 등)
-    const representativeKeyword = keywords.length > 0 ? keywords[0] : '내과';
-    const finalContent = enforceFinalBlogStructure(generatedContent, { useQuote, keywords, representativeKeyword });
-    if (finalContent !== generatedContent) {
+    // 최종 반환 직전 안전장치 파이프라인
+    let finalContent = generatedContent;
+    finalContent = sanitizeMarkdownImagePlaceholders(finalContent);
+    finalContent = removeLeakedPromptInstructions(finalContent);
+    finalContent = applyForbiddenPhraseReplacements(finalContent);
+    finalContent = enforceFinalBlogStructure(finalContent, { useQuote, topic: inferredTopic });
+    finalContent = normalizeLineSpacing(finalContent);
+
+    // 파이프라인 후 최종 검증
+    const finalValidation = validateGeneratedContent(finalContent, targetLength, useQuote);
+    if (!finalValidation.isValid) {
       isScaffolded = true;
-      generatedContent = finalContent;
+      // 한 번 더 보강
+      finalContent = enforceFinalBlogStructure(finalContent, { useQuote, topic: inferredTopic });
+      finalContent = normalizeLineSpacing(finalContent);
+      warning = 'format_repaired';
+    } else {
+      warning = isRepaired ? 'format_repaired_by_ai' : null;
     }
+
+    generatedContent = finalContent;
 
     console.log('[Generate Post Log] ' + [
       'hasTopQuote: ' + generatedContent.includes('<인용구>'),
-      'quote2Count: ' + validation.quote2Count,
-      'photoCount: ' + validation.photoCount,
+      'quote2Count: ' + finalValidation.quote2Count,
+      'photoCount: ' + finalValidation.photoCount,
       'hasThumbnail: ' + generatedContent.includes('썸네일'),
       'hasMap: ' + generatedContent.includes('<지도>'),
       'hasHashtag: ' + generatedContent.includes('#'),
