@@ -2,7 +2,9 @@ import { useState, useEffect, useMemo } from 'react';
 import { storage } from '../lib/storage';
 import { useHospitals } from '../hooks/useHospitals';
 import { useExamplePosts } from '../hooks/useExamplePosts';
+import { useGeneratedPosts } from '../hooks/useGeneratedPosts';
 import * as examplePostApi from '../lib/examplePostApi';
+import * as generatedPostApi from '../lib/generatedPostApi';
 import { generateMockPost, createGeneratedPostDraft } from '../lib/generator';
 import { sanitizeFilename, downloadTextFile } from '../lib/utils';
 import type { PromptTemplate, GeneratedPost, GenerationInput, ExamplePost } from '../types';
@@ -11,8 +13,7 @@ export function GeneratorPage() {
   const { hospitals, loading: hospitalsLoading, error: hospitalsError } = useHospitals();
   const [promptTemplates, setPromptTemplates] = useState<PromptTemplate[]>([]);
   
-  // 전체 히스토리 데이터를 유지 (검색/정렬용)
-  const [allHistoryPosts, setAllHistoryPosts] = useState<GeneratedPost[]>([]);
+  const { generatedPosts: allHistoryPosts, refetch: refetchHistory } = useGeneratedPosts();
 
   const [input, setInput] = useState<GenerationInput>({
     hospitalId: '',
@@ -38,24 +39,21 @@ export function GeneratorPage() {
 
   useEffect(() => {
     setPromptTemplates(storage.getPromptTemplates());
-    loadHistoryData();
   }, []);
 
-  const loadHistoryData = () => {
-    const posts = storage.getGeneratedPosts().sort((a, b) => {
-      const timeA = new Date(a.createdAt).getTime() || 0;
-      const timeB = new Date(b.createdAt).getTime() || 0;
-      return timeB - timeA;
-    });
-    setAllHistoryPosts(posts);
-  };
-
-  const handleGenerate = () => {
+  const handleGenerate = async () => {
     if (!input.hospitalId) return alert('병원을 선택해주세요.');
     if (!input.pattern) return alert('패턴을 선택해주세요.');
     
     const keywords = keywordInput.split(',').map(k => k.trim()).filter(Boolean);
     if (keywords.length === 0) return alert('키워드를 1개 이상 입력해주세요.');
+    
+    if (input.targetLength !== '' && input.targetLength !== undefined && input.targetLength !== null) {
+      const num = Number(input.targetLength);
+      if (!Number.isFinite(num) || num < 0) {
+        return alert('글자 수는 올바른 숫자로 입력해주세요.');
+      }
+    }
 
     const finalInput = { ...input, keywords };
 
@@ -64,34 +62,42 @@ export function GeneratorPage() {
     setKeywordInput(keywords.join(', '));
 
     const mockResult = generateMockPost(finalInput, hospitals, examplePosts, promptTemplates);
-    const draft = createGeneratedPostDraft(finalInput, mockResult);
+    const draftData = createGeneratedPostDraft(finalInput, mockResult);
     
-
-    
-    setCurrentDraft(draft);
+    setIsSubmitting(true);
+    try {
+      const savedDraft = await generatedPostApi.createGeneratedPost(draftData);
+      setCurrentDraft(savedDraft);
+      refetchHistory();
+    } catch (err: any) {
+      alert(err.message || '생성 결과를 서버에 저장하지 못했습니다.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleSaveDraft = () => {
+  const handleSaveDraft = async () => {
     if (!currentDraft) return;
     
-    const allPosts = storage.getGeneratedPosts();
-    const existingIndex = allPosts.findIndex(p => p.id === currentDraft.id);
-    
     const isEdited = currentDraft.generatedContent !== currentDraft.editedContent;
-    if (currentDraft.status === 'draft' && isEdited) {
-      currentDraft.status = 'edited';
-    }
-    currentDraft.updatedAt = new Date().toISOString();
-
-    if (existingIndex >= 0) {
-      allPosts[existingIndex] = currentDraft;
-    } else {
-      allPosts.unshift(currentDraft);
-    }
+    const newStatus = (currentDraft.status === 'draft' && isEdited) ? 'edited' : currentDraft.status;
     
-    storage.setGeneratedPosts(allPosts);
-    loadHistoryData();
-    alert('초안이 저장되었습니다.');
+    setIsSubmitting(true);
+    try {
+      const updated = await generatedPostApi.updateGeneratedPost(currentDraft.id, {
+        editedContent: currentDraft.editedContent,
+        charCountEdited: currentDraft.charCountEdited,
+        status: newStatus,
+        updatedAt: new Date().toISOString()
+      });
+      setCurrentDraft(updated);
+      refetchHistory();
+      alert('초안이 저장되었습니다.');
+    } catch (err: any) {
+      alert(err.message || '초안 저장에 실패했습니다.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleSaveAsTraining = async () => {
@@ -112,9 +118,12 @@ export function GeneratorPage() {
       
       await examplePostApi.createExamplePost(newExample);
 
-      currentDraft.status = 'learned';
-      setCurrentDraft({ ...currentDraft });
-      handleSaveDraft(); // Save the status change in generatedPosts
+      const updated = await generatedPostApi.updateGeneratedPost(currentDraft.id, {
+        status: 'learned',
+        updatedAt: new Date().toISOString()
+      });
+      setCurrentDraft(updated);
+      refetchHistory();
 
       alert('수정본이 학습자료로 저장되었습니다.');
     } catch (err: any) {
@@ -140,17 +149,18 @@ export function GeneratorPage() {
     setKeywordInput(post.keywords.join(', '));
   };
 
-  const handleDeleteHistory = (id: string) => {
+  const handleDeleteHistory = async (id: string) => {
     if (!confirm('정말로 이 기록을 삭제하시겠습니까?')) return;
     
-    const allPosts = storage.getGeneratedPosts().filter(p => p.id !== id);
-    storage.setGeneratedPosts(allPosts);
-    
-    if (currentDraft?.id === id) {
-      setCurrentDraft(null);
+    try {
+      await generatedPostApi.deleteGeneratedPost(id);
+      if (currentDraft?.id === id) {
+        setCurrentDraft(null);
+      }
+      refetchHistory();
+    } catch (err: any) {
+      alert(err.message || '기록 삭제에 실패했습니다.');
     }
-    
-    loadHistoryData();
   };
 
   // 검색 필터링 적용 (메모이제이션)
@@ -304,10 +314,10 @@ export function GeneratorPage() {
           )}
           <button 
             onClick={handleGenerate}
-            disabled={hospitals.length === 0 || examplesLoading}
+            disabled={hospitals.length === 0 || examplesLoading || isSubmitting}
             className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-sm transition-colors disabled:opacity-50 disabled:bg-slate-400"
           >
-            {examplesLoading ? '학습 데이터 불러오는 중...' : '블로그 초안 생성 (Mock)'}
+            {isSubmitting ? '생성 및 저장 중...' : examplesLoading ? '학습 데이터 불러오는 중...' : '블로그 초안 생성 (Mock)'}
           </button>
         </div>
       </div>

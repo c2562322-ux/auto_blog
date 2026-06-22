@@ -1,7 +1,8 @@
-import { useState, useEffect, useMemo } from 'react';
-import { storage } from '../lib/storage';
+import { useState, useMemo } from 'react';
 import { useHospitals } from '../hooks/useHospitals';
+import { useGeneratedPosts } from '../hooks/useGeneratedPosts';
 import * as examplePostApi from '../lib/examplePostApi';
+import * as generatedPostApi from '../lib/generatedPostApi';
 import { sanitizeFilename, downloadTextFile } from '../lib/utils';
 import type { GeneratedPost, ExamplePost } from '../types';
 
@@ -9,7 +10,7 @@ type StatusFilter = 'all' | 'draft' | 'edited' | 'learned' | 'published';
 
 export function HistoryPage() {
   const { hospitals, loading: hospitalsLoading, error: hospitalsError } = useHospitals();
-  const [posts, setPosts] = useState<GeneratedPost[]>([]);
+  const { generatedPosts: posts, refetch: refetchPosts } = useGeneratedPosts();
   
   // Detail View State
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -23,83 +24,99 @@ export function HistoryPage() {
   const [hospitalFilter, setHospitalFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
 
-  useEffect(() => {
-    loadPosts();
-  }, []);
 
-  const loadPosts = () => {
-    const data = storage.getGeneratedPosts().sort((a, b) => {
-      const timeA = new Date(a.createdAt).getTime() || 0;
-      const timeB = new Date(b.createdAt).getTime() || 0;
-      return timeB - timeA;
-    });
-    setPosts(data);
-  };
 
   const handleSelect = (post: GeneratedPost) => {
     setSelectedId(post.id);
     setDetailDraft({ ...post });
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (!confirm('정말로 이 기록을 삭제하시겠습니까?')) return;
-    const updated = posts.filter(p => p.id !== id);
-    storage.setGeneratedPosts(updated);
-    setPosts(updated);
-    
-    if (selectedId === id) {
-      setSelectedId(null);
-      setDetailDraft(null);
+    try {
+      await generatedPostApi.deleteGeneratedPost(id);
+      if (selectedId === id) {
+        setSelectedId(null);
+        setDetailDraft(null);
+      }
+      refetchPosts();
+    } catch (err: any) {
+      alert(err.message || '삭제 중 오류가 발생했습니다.');
     }
   };
 
   // 4. Update existing editedContent and statuses
-  const handleSaveDetail = () => {
+  const handleSaveDetail = async () => {
     if (!detailDraft) return;
 
-    const now = new Date().toISOString();
-    const updatedDraft = { ...detailDraft, updatedAt: now };
-
     // Check if edited
-    const isEdited = updatedDraft.generatedContent !== updatedDraft.editedContent;
-    if (updatedDraft.status === 'draft' && isEdited) {
-      updatedDraft.status = 'edited';
+    const isEdited = detailDraft.generatedContent !== detailDraft.editedContent;
+    let newStatus = detailDraft.status;
+    if (newStatus === 'draft' && isEdited) {
+      newStatus = 'edited';
     }
 
     // Check publishing
-    if (updatedDraft.statusPublished) {
-      updatedDraft.status = 'published';
+    if (detailDraft.statusPublished) {
+      newStatus = 'published';
     }
 
-    const updatedList = posts.map(p => p.id === updatedDraft.id ? updatedDraft : p);
-    storage.setGeneratedPosts(updatedList);
-    setPosts(updatedList);
-    setDetailDraft(updatedDraft); // reflect changes
-
-    alert('수정본이 저장되었습니다.');
+    setIsSubmitting(true);
+    try {
+      const updated = await generatedPostApi.updateGeneratedPost(detailDraft.id, {
+        editedContent: detailDraft.editedContent,
+        charCountEdited: detailDraft.charCountEdited,
+        status: newStatus,
+        updatedAt: new Date().toISOString()
+      });
+      setDetailDraft(updated);
+      refetchPosts();
+      alert('수정본이 저장되었습니다.');
+    } catch (err: any) {
+      alert(err.message || '저장 중 오류가 발생했습니다.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   // 5. Save as new version
-  const handleSaveAsNewVersion = () => {
+  const handleSaveAsNewVersion = async () => {
     if (!detailDraft) return;
     
-    const now = new Date().toISOString();
-    const newVersionPost: GeneratedPost = {
-      ...detailDraft,
-      id: 'g_' + Date.now().toString(36) + Math.random().toString(36).substr(2, 5),
+    const newVersionPost: Partial<GeneratedPost> = {
+      hospitalId: detailDraft.hospitalId,
+      promptTemplateId: detailDraft.promptTemplateId,
+      topic: detailDraft.topic,
+      pattern: detailDraft.pattern,
+      keywords: detailDraft.keywords,
+      targetLength: detailDraft.targetLength,
+      writingTone: detailDraft.writingTone,
+      useQuote: detailDraft.useQuote,
+      extraPrompt: detailDraft.extraPrompt,
+      generatedContent: detailDraft.generatedContent,
+      editedContent: detailDraft.editedContent,
+      charCountGenerated: detailDraft.charCountGenerated,
+      charCountEdited: detailDraft.charCountEdited,
       version: (detailDraft.version || 1) + 1,
       status: 'edited',
-      createdAt: now,
-      updatedAt: now,
+      statusWritten: false,
+      statusReviewed: false,
+      statusPublished: false,
+      publishMemo: ''
     };
 
-    const updatedList = [newVersionPost, ...posts];
-    storage.setGeneratedPosts(updatedList);
-    setPosts(updatedList);
-    
-    setSelectedId(newVersionPost.id);
-    setDetailDraft(newVersionPost);
-    alert(`버전 ${newVersionPost.version}으로 새롭게 저장되었습니다.`);
+    setIsSubmitting(true);
+    try {
+      const saved = await generatedPostApi.createGeneratedPost(newVersionPost);
+      setSelectedId(saved.id);
+      setDetailDraft(saved);
+      refetchPosts();
+      alert(`버전 ${saved.version}으로 새롭게 저장되었습니다.`);
+    } catch (err: any) {
+      alert(err.message || '새 버전 저장 중 오류가 발생했습니다.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   // 6. Save as training material
@@ -125,12 +142,13 @@ export function HistoryPage() {
       await examplePostApi.createExamplePost(newExample);
 
       // Update current draft status
-      const updatedDraft = { ...detailDraft, status: 'learned' as const, updatedAt: new Date().toISOString() };
-      const updatedList = posts.map(p => p.id === updatedDraft.id ? updatedDraft : p);
+      const updated = await generatedPostApi.updateGeneratedPost(detailDraft.id, {
+        status: 'learned',
+        updatedAt: new Date().toISOString()
+      });
       
-      storage.setGeneratedPosts(updatedList);
-      setPosts(updatedList);
-      setDetailDraft(updatedDraft);
+      setDetailDraft(updated);
+      refetchPosts();
 
       alert('수정본이 학습자료로 저장되었습니다.');
     } catch (err: any) {

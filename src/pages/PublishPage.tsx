@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { storage } from '../lib/storage';
 import { useHospitals } from '../hooks/useHospitals';
-import type { GeneratedPost } from '../types';
+import { useGeneratedPosts } from '../hooks/useGeneratedPosts';
+import * as generatedPostApi from '../lib/generatedPostApi';
 
 export function PublishPage() {
   const { hospitals, loading: hospitalsLoading, error: hospitalsError } = useHospitals();
-  const [posts, setPosts] = useState<GeneratedPost[]>([]);
+  const { generatedPosts: posts, refetch: refetchPosts } = useGeneratedPosts();
   
   // 필터 및 검색 상태
   const [selectedHospitalId, setSelectedHospitalId] = useState<string>('all');
@@ -14,80 +14,82 @@ export function PublishPage() {
   
   // 로컬 폼 상태 (메모 저장용)
   const [localMemos, setLocalMemos] = useState<Record<string, string>>({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
   
   // 아코디언 (본문 보기) 상태
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
 
   useEffect(() => {
-    loadData();
-  }, []);
-
-  const loadData = () => {
-    // Sort by updated/created newest first
-    const loadedPosts = storage.getGeneratedPosts().sort((a, b) => {
-      const timeA = new Date(a.updatedAt || a.createdAt).getTime() || 0;
-      const timeB = new Date(b.updatedAt || b.createdAt).getTime() || 0;
-      return timeB - timeA;
-    });
-    setPosts(loadedPosts);
-    
-    // Initialize local memos
+    // Initialize local memos when posts change
     const memos: Record<string, string> = {};
-    loadedPosts.forEach(p => {
-      memos[p.id] = p.publishMemo || '';
+    posts.forEach(p => {
+      if (localMemos[p.id] === undefined) {
+        memos[p.id] = p.publishMemo || '';
+      }
     });
-    setLocalMemos(memos);
-  };
+    setLocalMemos(prev => ({...prev, ...memos}));
+  }, [posts]);
 
-  const handleCheckboxChange = (id: string, field: 'statusWritten' | 'statusReviewed' | 'statusPublished', value: boolean) => {
-    const now = new Date().toISOString();
-    
-    const updatedPosts = posts.map(post => {
-      if (post.id === id) {
-        const updatedPost = { ...post, [field]: value, updatedAt: now };
-        
-        // 업로드 완료 상태 전이 연동
-        if (field === 'statusPublished') {
-          if (value) {
-            updatedPost.status = 'published';
-          } else {
-            // 업로드 완료 해제 시 기존 상태가 published였다면 edited로 강등 (안전한 기본값)
-            if (updatedPost.status === 'published') {
-              updatedPost.status = 'edited';
-            }
-          }
+  const handleCheckboxChange = async (id: string, field: 'statusWritten' | 'statusReviewed' | 'statusPublished', value: boolean) => {
+    const post = posts.find(p => p.id === id);
+    if (!post) return;
+
+    let newStatus = post.status;
+    if (field === 'statusPublished') {
+      if (value) {
+        newStatus = 'published';
+      } else {
+        if (newStatus === 'published') {
+          newStatus = 'edited';
         }
-        return updatedPost;
       }
-      return post;
-    });
+    }
 
-    storage.setGeneratedPosts(updatedPosts);
-    setPosts(updatedPosts);
+    setIsSubmitting(true);
+    try {
+      await generatedPostApi.updateGeneratedPost(id, {
+        [field]: value,
+        status: newStatus,
+        updatedAt: new Date().toISOString()
+      });
+      refetchPosts();
+    } catch (err: any) {
+      alert(err.message || '상태 변경 중 오류가 발생했습니다.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleSaveMemo = (id: string) => {
+  const handleSaveMemo = async (id: string) => {
     const memo = localMemos[id] || '';
-    const now = new Date().toISOString();
     
-    const updatedPosts = posts.map(post => {
-      if (post.id === id) {
-        return { ...post, publishMemo: memo, updatedAt: now };
-      }
-      return post;
-    });
-
-    storage.setGeneratedPosts(updatedPosts);
-    setPosts(updatedPosts);
-    alert('발행 메모가 저장되었습니다.');
+    setIsSubmitting(true);
+    try {
+      await generatedPostApi.updateGeneratedPost(id, {
+        publishMemo: memo,
+        updatedAt: new Date().toISOString()
+      });
+      refetchPosts();
+      alert('발행 메모가 저장되었습니다.');
+    } catch (err: any) {
+      alert(err.message || '메모 저장 중 오류가 발생했습니다.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (!confirm('정말로 이 기록을 삭제하시겠습니까?')) return;
     
-    const updatedPosts = posts.filter(post => post.id !== id);
-    storage.setGeneratedPosts(updatedPosts);
-    setPosts(updatedPosts);
+    setIsSubmitting(true);
+    try {
+      await generatedPostApi.deleteGeneratedPost(id);
+      refetchPosts();
+    } catch (err: any) {
+      alert(err.message || '삭제 중 오류가 발생했습니다.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const toggleRow = (id: string) => {
@@ -267,24 +269,27 @@ export function PublishPage() {
                         <td className="p-4 text-center align-middle">
                           <input 
                             type="checkbox" 
-                            className="w-5 h-5 text-blue-600 rounded border-slate-300 focus:ring-blue-500 cursor-pointer"
+                            className="w-5 h-5 text-blue-600 rounded border-slate-300 focus:ring-blue-500 cursor-pointer disabled:opacity-50"
                             checked={post.statusWritten}
+                            disabled={isSubmitting}
                             onChange={(e) => handleCheckboxChange(post.id, 'statusWritten', e.target.checked)}
                           />
                         </td>
                         <td className="p-4 text-center align-middle">
                           <input 
                             type="checkbox" 
-                            className="w-5 h-5 text-teal-600 rounded border-slate-300 focus:ring-teal-500 cursor-pointer"
+                            className="w-5 h-5 text-teal-600 rounded border-slate-300 focus:ring-teal-500 cursor-pointer disabled:opacity-50"
                             checked={post.statusReviewed}
+                            disabled={isSubmitting}
                             onChange={(e) => handleCheckboxChange(post.id, 'statusReviewed', e.target.checked)}
                           />
                         </td>
                         <td className="p-4 text-center align-middle">
                           <input 
                             type="checkbox" 
-                            className="w-5 h-5 text-green-600 rounded border-slate-300 focus:ring-green-500 cursor-pointer"
+                            className="w-5 h-5 text-green-600 rounded border-slate-300 focus:ring-green-500 cursor-pointer disabled:opacity-50"
                             checked={post.statusPublished}
+                            disabled={isSubmitting}
                             onChange={(e) => handleCheckboxChange(post.id, 'statusPublished', e.target.checked)}
                           />
                         </td>
@@ -299,7 +304,8 @@ export function PublishPage() {
                             />
                             <button 
                               onClick={() => handleSaveMemo(post.id)}
-                              className="px-2 py-1 text-[10px] bg-slate-200 hover:bg-slate-300 text-slate-700 font-medium rounded transition-colors whitespace-nowrap"
+                              disabled={isSubmitting}
+                              className="px-2 py-1 text-[10px] bg-slate-200 hover:bg-slate-300 text-slate-700 font-medium rounded transition-colors whitespace-nowrap disabled:opacity-50"
                             >
                               저장
                             </button>
@@ -315,7 +321,8 @@ export function PublishPage() {
                             </button>
                             <button 
                               onClick={() => handleDelete(post.id)}
-                              className="px-2 py-1 text-xs text-red-500 hover:text-red-700 hover:bg-red-50 font-medium rounded transition-colors"
+                              disabled={isSubmitting}
+                              className="px-2 py-1 text-xs text-red-500 hover:text-red-700 hover:bg-red-50 font-medium rounded transition-colors disabled:opacity-50"
                             >
                               삭제
                             </button>

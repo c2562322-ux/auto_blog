@@ -1,8 +1,7 @@
-import { useState, useEffect, useMemo } from 'react';
-import { storage } from '../lib/storage';
+import { useMemo } from 'react';
 import { useHospitals } from '../hooks/useHospitals';
 import { useExamplePosts } from '../hooks/useExamplePosts';
-import type { GeneratedPost } from '../types';
+import { useGeneratedPosts } from '../hooks/useGeneratedPosts';
 import { StatCard } from '../components/StatCard';
 
 // 안전한 날짜 파싱 유틸리티
@@ -16,11 +15,7 @@ const formatDate = (dateStr: string | undefined | null) => {
 export function DashboardPage() {
   const { hospitals, loading: hospitalsLoading, error: hospitalsError } = useHospitals();
   const { examplePosts, loading: examplesLoading } = useExamplePosts();
-  const [generatedPosts, setGeneratedPosts] = useState<GeneratedPost[]>([]);
-
-  useEffect(() => {
-    setGeneratedPosts(storage.getGeneratedPosts());
-  }, []);
+  const { generatedPosts } = useGeneratedPosts();
 
   // 통계 계산
   const stats = useMemo(() => {
