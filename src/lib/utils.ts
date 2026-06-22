@@ -18,3 +18,20 @@ export function formatDate(dateString: string): string {
     minute: '2-digit',
   }).format(date);
 }
+
+export function sanitizeFilename(name: string): string {
+  // 파일명에 사용할 수 없는 문자 및 연속된 공백을 _로 치환
+  return name.replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, '_');
+}
+
+export function downloadTextFile(filename: string, content: string) {
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}

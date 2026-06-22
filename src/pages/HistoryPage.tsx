@@ -1,6 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import { storage } from '../lib/storage';
 import { useHospitals } from '../hooks/useHospitals';
+import * as examplePostApi from '../lib/examplePostApi';
+import { sanitizeFilename, downloadTextFile } from '../lib/utils';
 import type { GeneratedPost, ExamplePost } from '../types';
 
 type StatusFilter = 'all' | 'draft' | 'edited' | 'learned' | 'published';
@@ -14,6 +16,7 @@ export function HistoryPage() {
   
   // If selectedId is true, we keep a local editing draft of it before saving
   const [detailDraft, setDetailDraft] = useState<GeneratedPost | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -100,36 +103,41 @@ export function HistoryPage() {
   };
 
   // 6. Save as training material
-  const handleSaveAsTraining = () => {
+  const handleSaveAsTraining = async () => {
     if (!detailDraft) return;
     if (!detailDraft.editedContent) return alert('수정된 내용이 없습니다.');
 
-    const hospital = hospitals.find(h => h.id === detailDraft.hospitalId);
-    const titleBase = detailDraft.topic || detailDraft.keywords[0] || (hospital ? hospital.name : '학습자료');
+    setIsSubmitting(true);
+    try {
+      const hospital = hospitals.find(h => h.id === detailDraft.hospitalId);
+      const titleBase = detailDraft.topic || detailDraft.keywords[0] || (hospital ? hospital.name : '학습자료');
 
-    const newExample: ExamplePost = {
-      id: 'e_' + Date.now().toString(36) + Math.random().toString(36).substr(2, 5),
-      hospitalId: detailDraft.hospitalId,
-      title: `[수정본] ${titleBase}`,
-      content: detailDraft.editedContent,
-      sourceType: 'corrected',
-      styleMemo: '히스토리 수정본 기반 학습자료',
-      createdAt: new Date().toISOString()
-    };
-    
-    const allExamples = storage.getExamplePosts();
-    allExamples.unshift(newExample);
-    storage.setExamplePosts(allExamples);
+      const newExample: ExamplePost = {
+        id: 'e_' + Date.now().toString(36) + Math.random().toString(36).substr(2, 5),
+        hospitalId: detailDraft.hospitalId,
+        title: `[수정본] ${titleBase}`,
+        content: detailDraft.editedContent,
+        sourceType: 'corrected',
+        styleMemo: '히스토리 수정본 기반 학습자료',
+        createdAt: new Date().toISOString()
+      };
+      
+      await examplePostApi.createExamplePost(newExample);
 
-    // Update current draft status
-    const updatedDraft = { ...detailDraft, status: 'learned' as const, updatedAt: new Date().toISOString() };
-    const updatedList = posts.map(p => p.id === updatedDraft.id ? updatedDraft : p);
-    
-    storage.setGeneratedPosts(updatedList);
-    setPosts(updatedList);
-    setDetailDraft(updatedDraft);
+      // Update current draft status
+      const updatedDraft = { ...detailDraft, status: 'learned' as const, updatedAt: new Date().toISOString() };
+      const updatedList = posts.map(p => p.id === updatedDraft.id ? updatedDraft : p);
+      
+      storage.setGeneratedPosts(updatedList);
+      setPosts(updatedList);
+      setDetailDraft(updatedDraft);
 
-    alert('수정본이 학습자료로 저장되었습니다.');
+      alert('수정본이 학습자료로 저장되었습니다.');
+    } catch (err: any) {
+      alert(err.message || '학습자료 저장 중 오류가 발생했습니다.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const filteredPosts = useMemo(() => {
@@ -258,16 +266,6 @@ export function HistoryPage() {
                       생성일: {new Date(post.createdAt).toLocaleString()}
                     </div>
 
-                    <button 
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDelete(post.id);
-                      }}
-                      className="absolute top-3 right-3 text-slate-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-opacity"
-                      title="삭제"
-                    >
-                      &times;
-                    </button>
                   </div>
                 );
               })
@@ -305,9 +303,16 @@ export function HistoryPage() {
                 </button>
                 <button 
                   onClick={handleSaveAsTraining}
-                  className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-sm font-medium rounded shadow-sm transition-colors"
+                  disabled={isSubmitting}
+                  className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-sm font-medium rounded shadow-sm transition-colors disabled:opacity-50"
                 >
-                  학습자료로 저장
+                  {isSubmitting ? '저장 중...' : '학습자료로 저장'}
+                </button>
+                <button 
+                  onClick={() => handleDelete(detailDraft.id)}
+                  className="px-4 py-2 border border-red-200 text-red-600 hover:bg-red-50 text-sm font-medium rounded transition-colors ml-4"
+                >
+                  삭제
                 </button>
               </div>
             </div>
@@ -316,7 +321,20 @@ export function HistoryPage() {
             <div className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-4 min-h-0 mb-4">
               {/* Left: Original Generated */}
               <div className="flex flex-col h-full">
-                <label className="block text-sm font-medium text-slate-700 mb-2">자동 생성글 원본</label>
+                <div className="flex justify-between items-center mb-2">
+                  <label className="block text-sm font-medium text-slate-700">자동 생성글 원본</label>
+                  <button
+                    onClick={() => {
+                      const hName = hospitals.find(h => h.id === detailDraft.hospitalId)?.name || '병원';
+                      const fname = sanitizeFilename(`${hName}_${detailDraft.topic || detailDraft.keywords[0] || '안내'}_v${detailDraft.version}_생성글.txt`);
+                      downloadTextFile(fname, detailDraft.generatedContent);
+                    }}
+                    disabled={!detailDraft.generatedContent}
+                    className="text-xs px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded transition-colors disabled:opacity-50"
+                  >
+                    ↓ txt 다운로드
+                  </button>
+                </div>
                 <textarea 
                   readOnly
                   className="flex-1 w-full p-4 bg-slate-50 border border-slate-200 rounded-lg text-slate-600 outline-none resize-none text-sm leading-relaxed"
@@ -328,7 +346,20 @@ export function HistoryPage() {
               <div className="flex flex-col h-full">
                 <div className="flex justify-between items-center mb-2">
                   <label className="block text-sm font-medium text-slate-700">수정본 (직접 편집)</label>
-                  <span className="text-xs font-medium text-blue-600">{detailDraft.charCountEdited}자</span>
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs font-medium text-blue-600">{detailDraft.charCountEdited}자</span>
+                    <button
+                      onClick={() => {
+                        const hName = hospitals.find(h => h.id === detailDraft.hospitalId)?.name || '병원';
+                        const fname = sanitizeFilename(`${hName}_${detailDraft.topic || detailDraft.keywords[0] || '안내'}_v${detailDraft.version}_수정본.txt`);
+                        downloadTextFile(fname, detailDraft.editedContent);
+                      }}
+                      disabled={!detailDraft.editedContent}
+                      className="text-xs px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded transition-colors disabled:opacity-50"
+                    >
+                      ↓ txt 다운로드
+                    </button>
+                  </div>
                 </div>
                 <textarea 
                   className="flex-1 w-full p-4 border border-blue-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-slate-800 resize-none text-sm leading-relaxed bg-white"
@@ -345,56 +376,22 @@ export function HistoryPage() {
               </div>
             </div>
 
-            {/* Publishing Status */}
-            <div className="bg-slate-50 p-4 rounded-lg border border-slate-200">
-              <h3 className="text-sm font-bold text-slate-800 mb-3">발행 상태 관리</h3>
-              <div className="flex flex-wrap gap-6 mb-4">
-                <label className="flex items-center space-x-2 cursor-pointer">
-                  <input 
-                    type="checkbox" 
-                    checked={detailDraft.statusWritten}
-                    onChange={e => setDetailDraft({...detailDraft, statusWritten: e.target.checked})}
-                    className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
-                  />
-                  <span className="text-sm font-medium text-slate-700">작성 완료</span>
-                </label>
-                <label className="flex items-center space-x-2 cursor-pointer">
-                  <input 
-                    type="checkbox" 
-                    checked={detailDraft.statusReviewed}
-                    onChange={e => setDetailDraft({...detailDraft, statusReviewed: e.target.checked})}
-                    className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
-                  />
-                  <span className="text-sm font-medium text-slate-700">검토 완료</span>
-                </label>
-                <label className="flex items-center space-x-2 cursor-pointer">
-                  <input 
-                    type="checkbox" 
-                    checked={detailDraft.statusPublished}
-                    onChange={e => {
-                      const checked = e.target.checked;
-                      setDetailDraft({
-                        ...detailDraft, 
-                        statusPublished: checked,
-                        status: checked ? 'published' : detailDraft.status
-                      });
-                    }}
-                    className="w-4 h-4 text-green-600 rounded border-slate-300 focus:ring-green-500"
-                  />
-                  <span className="text-sm font-medium text-slate-700">업로드 완료 (발행)</span>
-                </label>
-              </div>
-              
-              <div className="space-y-2">
-                <label className="block text-xs font-medium text-slate-500">발행 메모 (업로드 주소 등)</label>
-                <input 
-                  type="text"
-                  value={detailDraft.publishMemo || ''}
-                  onChange={e => setDetailDraft({...detailDraft, publishMemo: e.target.value})}
-                  className="w-full p-2 text-sm border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none"
-                  placeholder="예: 네이버 블로그에 예약 발행 완료 (URL)"
-                />
-              </div>
+            {/* Publishing Status (Read Only) */}
+            <div className="bg-slate-50 p-4 rounded-lg border border-slate-200 flex flex-wrap gap-2 items-center">
+              <span className={`px-2 py-1 text-xs font-semibold rounded ${detailDraft.statusWritten ? 'bg-blue-100 text-blue-700' : 'bg-slate-200 text-slate-500'}`}>
+                {detailDraft.statusWritten ? '작성 완료' : '작성 전'}
+              </span>
+              <span className={`px-2 py-1 text-xs font-semibold rounded ${detailDraft.statusReviewed ? 'bg-teal-100 text-teal-700' : 'bg-slate-200 text-slate-500'}`}>
+                검토 {detailDraft.statusReviewed ? '완료' : '전'}
+              </span>
+              <span className={`px-2 py-1 text-xs font-semibold rounded ${detailDraft.statusPublished ? 'bg-green-100 text-green-700' : 'bg-slate-200 text-slate-500'}`}>
+                업로드 {detailDraft.statusPublished ? '완료' : '전'}
+              </span>
+              {detailDraft.publishMemo && (
+                <span className="ml-auto text-xs text-slate-500 truncate max-w-xs" title={detailDraft.publishMemo}>
+                  메모: {detailDraft.publishMemo}
+                </span>
+              )}
             </div>
 
           </div>

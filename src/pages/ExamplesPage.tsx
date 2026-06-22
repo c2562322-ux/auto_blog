@@ -1,12 +1,15 @@
 import { useState, useEffect, useMemo } from 'react';
-import { storage } from '../lib/storage';
 import { useHospitals } from '../hooks/useHospitals';
+import { useExamplePosts } from '../hooks/useExamplePosts';
+import * as examplePostApi from '../lib/examplePostApi';
 import type { ExamplePost } from '../types';
 
 export function ExamplesPage() {
   const { hospitals, loading: hospitalsLoading, error: hospitalsError } = useHospitals();
   const [selectedHospitalId, setSelectedHospitalId] = useState<string>('');
-  const [examples, setExamples] = useState<ExamplePost[]>([]);
+  
+  const { examplePosts: examples, loading: examplesLoading, error: examplesError, refetch } = useExamplePosts();
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [formData, setFormData] = useState({
     title: '',
@@ -18,9 +21,14 @@ export function ExamplesPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
 
+  // 1. selectedHospitalId 방어
   useEffect(() => {
-    setExamples(storage.getExamplePosts());
-  }, []);
+    if (!hospitalsLoading && hospitals.length > 0) {
+      if (!selectedHospitalId || !hospitals.some(h => h.id === selectedHospitalId)) {
+        setSelectedHospitalId(hospitals[0].id);
+      }
+    }
+  }, [hospitals, hospitalsLoading, selectedHospitalId]);
 
   const handleSelectHospital = (e: React.ChangeEvent<HTMLSelectElement>) => {
     setSelectedHospitalId(e.target.value);
@@ -50,40 +58,64 @@ export function ExamplesPage() {
     e.target.value = '';
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    // 2. 저장 전 validation 추가
     if (!selectedHospitalId) return alert('병원을 선택해주세요.');
-    if (!formData.title.trim()) return alert('제목을 입력해주세요.');
-    if (!formData.content.trim()) return alert('본문을 입력해주세요.');
+    if (!hospitals.some(h => h.id === selectedHospitalId)) {
+      return alert('존재하지 않거나 유효하지 않은 병원입니다. 페이지를 새로고침해주세요.');
+    }
+    
+    const trimmedTitle = formData.title.trim();
+    if (!trimmedTitle) return alert('제목을 입력해주세요.');
+    
+    const trimmedContent = formData.content.trim();
+    if (!trimmedContent) return alert('본문을 입력해주세요.');
+    
+    if (formData.sourceType !== 'original' && formData.sourceType !== 'corrected') {
+      return alert('유효하지 않은 출처 유형입니다.');
+    }
 
-    const newExample: ExamplePost = {
-      id: 'e_' + Date.now().toString(36) + Math.random().toString(36).substr(2, 5),
-      hospitalId: selectedHospitalId,
-      title: formData.title,
-      content: formData.content,
-      sourceType: formData.sourceType,
-      styleMemo: formData.styleMemo,
-      createdAt: new Date().toISOString()
-    };
+    setIsSubmitting(true);
+    try {
+      // id, createdAt will be ignored in createExamplePost
+      const newExample = {
+        hospitalId: selectedHospitalId,
+        title: trimmedTitle,
+        content: trimmedContent,
+        sourceType: formData.sourceType,
+        styleMemo: formData.styleMemo.trim() || undefined,
+      } as ExamplePost;
 
-    const updated = [newExample, ...examples];
-    storage.setExamplePosts(updated);
-    setExamples(updated);
+      await examplePostApi.createExamplePost(newExample);
+      await refetch();
 
-    // Form reset
-    setFormData({
-      title: '',
-      content: '',
-      sourceType: 'original',
-      styleMemo: '',
-    });
-    alert('학습글이 저장되었습니다.');
+      // Form reset
+      setFormData({
+        title: '',
+        content: '',
+        sourceType: 'original',
+        styleMemo: '',
+      });
+      alert('학습글이 저장되었습니다.');
+    } catch (err: any) {
+      alert(err.message || '저장 중 오류가 발생했습니다.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  const handleDelete = (id: string) => {
+  const handleDelete = async (id: string) => {
     if (!confirm('정말로 이 학습글을 삭제하시겠습니까?')) return;
-    const updated = examples.filter(ex => ex.id !== id);
-    storage.setExamplePosts(updated);
-    setExamples(updated);
+    
+    setIsSubmitting(true);
+    try {
+      await examplePostApi.deleteExamplePost(id);
+      await refetch();
+    } catch (err: any) {
+      alert(err.message || '삭제 중 오류가 발생했습니다.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const toggleExpand = (id: string) => {
@@ -161,6 +193,14 @@ export function ExamplesPage() {
         <div className="bg-white p-12 rounded-xl border border-dashed border-slate-300 text-center text-slate-500">
           위에서 병원을 선택하시면 해당 병원의 학습글을 관리할 수 있습니다.
         </div>
+      ) : examplesLoading ? (
+        <div className="bg-white p-12 rounded-xl border border-slate-200 text-center text-slate-500">
+          학습글 데이터를 불러오는 중입니다...
+        </div>
+      ) : examplesError ? (
+        <div className="bg-white p-12 rounded-xl border border-red-200 text-center text-red-500">
+          {examplesError}
+        </div>
       ) : (
         <>
           {/* 2. Registration Form */}
@@ -232,9 +272,10 @@ export function ExamplesPage() {
             <div className="flex justify-end">
               <button 
                 onClick={handleSave}
-                className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-sm transition-colors"
+                disabled={isSubmitting || hospitals.length === 0 || !selectedHospitalId}
+                className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-sm transition-colors disabled:opacity-50"
               >
-                학습글 저장
+                {isSubmitting ? '저장 중...' : '학습글 저장'}
               </button>
             </div>
           </div>
@@ -297,7 +338,8 @@ export function ExamplesPage() {
                           </button>
                           <button 
                             onClick={() => handleDelete(ex.id)}
-                            className="text-sm text-red-600 hover:text-red-800 font-medium px-3 py-1.5 border border-red-200 hover:bg-red-50 rounded transition-colors w-full text-center"
+                            disabled={isSubmitting}
+                            className="text-sm text-red-600 hover:text-red-800 font-medium px-3 py-1.5 border border-red-200 hover:bg-red-50 rounded transition-colors w-full text-center disabled:opacity-50"
                           >
                             삭제
                           </button>

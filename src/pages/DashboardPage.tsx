@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import { storage } from '../lib/storage';
 import { useHospitals } from '../hooks/useHospitals';
-import type { ExamplePost, GeneratedPost } from '../types';
+import { useExamplePosts } from '../hooks/useExamplePosts';
+import type { GeneratedPost } from '../types';
 import { StatCard } from '../components/StatCard';
 
 // 안전한 날짜 파싱 유틸리티
@@ -14,11 +15,10 @@ const formatDate = (dateStr: string | undefined | null) => {
 
 export function DashboardPage() {
   const { hospitals, loading: hospitalsLoading, error: hospitalsError } = useHospitals();
-  const [examplePosts, setExamplePosts] = useState<ExamplePost[]>([]);
+  const { examplePosts, loading: examplesLoading } = useExamplePosts();
   const [generatedPosts, setGeneratedPosts] = useState<GeneratedPost[]>([]);
 
   useEffect(() => {
-    setExamplePosts(storage.getExamplePosts());
     setGeneratedPosts(storage.getGeneratedPosts());
   }, []);
 
@@ -104,7 +104,7 @@ export function DashboardPage() {
         <h2 className="text-lg font-bold text-slate-800 mb-4">전체 현황 요약</h2>
         <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4">
           <StatCard title="전체 병원" value={stats.totalHospitals} description="등록된 병원 수" />
-          <StatCard title="학습 글" value={stats.totalExamples} description="우수/수정본 데이터" />
+          <StatCard title="학습 데이터" value={examplesLoading ? '...' : stats.totalExamples} description="우수/수정본 데이터" />
           <StatCard title="전체 원고" value={stats.totalGenerated} description="생성된 총 원고 수" />
           <StatCard title="수정 완료" value={stats.edited} description="편집된 초안" />
           <StatCard title="학습 반영" value={stats.learned} description="학습용으로 저장됨" />

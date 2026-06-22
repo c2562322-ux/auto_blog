@@ -99,7 +99,7 @@ export function generateMockPost(
 ): MockGenerationResult {
   const context = buildGenerationContext(input, hospitals, examplePosts, promptTemplates);
   const warnings = [...context.warnings];
-  const { hospital, learningExamples } = context;
+  const { hospital } = context;
 
   if (!hospital) {
     return { title: '생성 실패', content: '병원 정보가 없습니다.', charCount: 0, usedKeywords: [], warnings };
@@ -113,33 +113,22 @@ export function generateMockPost(
     title = `인용구) ${title}`;
   }
 
-  // 2) 도입부 패턴 분기
+  // 2) 도입부 (자연스러운 블로그 글 시작)
   const doctorNameText = hospital.doctorNames && hospital.doctorNames.length > 0
     ? hospital.doctorNames.join(', ')
     : (hospital.doctorName || '');
 
   if (input.pattern === 'doctor' && doctorNameText) {
-    content += `안녕하세요. ${hospital.name}의 ${doctorNameText} 원장입니다.\n`;
-    content += `오늘은 여러분이 궁금해하시는 ${input.keywords[0] || '주제'}에 대해 제가 직접 자세히 설명해 드리겠습니다.\n\n`;
+    content += `건강한 일상을 되찾아드리기 위해 노력하는 ${doctorNameText} 원장입니다.\n`;
   } else {
-    content += `${hospital.name}에서 알려드리는 유용한 의학 정보입니다.\n`;
-    content += `많은 분들이 찾아보시는 ${input.keywords[0] || '주제'}에 대해 이해하기 쉽게 정리해 보았습니다.\n\n`;
+    content += `편안한 진료 환경을 제공하기 위해 항상 노력하고 있습니다.\n`;
   }
+  
+  // 키워드 자연스럽게 녹이기
+  const mainKeyword = input.keywords[0] || input.topic || '건강 관리';
+  content += `최근 ${mainKeyword}와(과) 관련된 고민으로 내원하시는 분들이 늘어나고 있습니다. 이에 대해 자세히 알아보는 시간을 가져보겠습니다.\n\n`;
 
-  // 3) 키워드 포함
-  if (input.keywords.length > 0) {
-    content += `본문에서는 다음 핵심 키워드들을 중심으로 다루게 됩니다: ${input.keywords.join(', ')}.\n\n`;
-  }
-
-  // 4) 문체 가이드 / 참고 학습글 힌트 (Mock용 시각화)
-  if (learningExamples.length > 0) {
-    content += `(시스템 힌트: 기존 학습글 ${learningExamples.length}건의 문체를 참고하여 작성 중입니다...)\n\n`;
-  }
-  if (input.writingTone) {
-    content += `(시스템 힌트: 요청하신 '${input.writingTone}' 문체 가이드라인을 반영하였습니다.)\n\n`;
-  }
-
-  // 5) 본문 분량 분기 (targetLength에 따른 단락 수 조절)
+  // 3) 본문 분량 분기 (targetLength에 따른 단락 수 조절)
   let paragraphs = 3;
   if (typeof input.targetLength === 'number' || (typeof input.targetLength === 'string' && !isNaN(Number(input.targetLength)))) {
     const targetNum = Number(input.targetLength);
@@ -155,31 +144,45 @@ export function generateMockPost(
   }
 
   for (let i = 0; i < paragraphs; i++) {
+    // 소제목
+    const currentKeyword = input.keywords[i % input.keywords.length] || mainKeyword;
     if (input.useQuote) {
-      content += `인용구) [본문 상세 내용 ${i + 1}]\n`;
+      content += `인용구) [소제목] ${currentKeyword}의 중요성\n`;
     } else {
-      content += `[본문 상세 내용 ${i + 1}]\n`;
+      content += `[소제목] ${currentKeyword}의 중요성\n`;
     }
-    content += `병원의 주요 치료법인 '${hospital.treatments.split('\n')[0] || '전문 치료'}'와 연관 지어 환자분들께 꼭 필요한 정보를 제공합니다. `;
-    content += `증상이 의심될 경우 지체 없이 전문의의 정확한 진단과 상담을 받는 것이 매우 중요합니다. `;
-    content += `인터넷의 불분명한 정보로 자가 진단하기보다는, 병원에 내원하셔서 본인에게 알맞은 맞춤형 관리를 시작해보세요.\n\n`;
+    
+    // 키워드를 본문에 자연스럽게 삽입
+    content += `우리의 일상에서 ${currentKeyword}은(는) 매우 중요한 역할을 합니다. `;
+    content += `특히 주요 치료법인 '${hospital.treatments.split('\n')[0] || '맞춤형 진료'}'와 연관 지어 생각해보면 그 중요성은 더욱 커집니다. `;
+    content += `증상이 의심될 경우 지체 없이 정확한 진단과 상담을 받는 것이 우선되어야 합니다. `;
+    content += `개인의 상태에 알맞은 맞춤형 관리를 시작해보시기 바랍니다.\n\n`;
   }
 
-  // 6) 추가 프롬프트
-  if (input.extraPrompt) {
-    content += `[추가 프롬프트 반영 사항: ${input.extraPrompt}]\n\n`;
-  }
+  // 4) 마무리 문단
+  content += `지금까지 ${mainKeyword}에 대해 알아보았습니다. 언제나 여러분의 건강을 최우선으로 생각하며 성심껏 진료하겠습니다. 감사합니다.\n\n`;
 
-  // 7) 병원 정보 하단 고정 제거 (원고 내부의 안내 블록 제거 요건 반영)
-
-  // 8) 금지 표현 필터링
+  // 5) 금지 표현 필터링 (자연스러운 치환)
   let filteredContent = content;
   if (hospital.forbiddenWords) {
     const forbiddenList = hospital.forbiddenWords.split(',').map(w => w.trim()).filter(Boolean);
+    
+    // 문맥 대체 사전 (Mock용)
+    const replacementMap: Record<string, string> = {
+      '병원': '본원',
+      '전문': '세심한',
+      '확실': '꼼꼼히',
+      '완치': '꾸준한 호전',
+      '무조건': '최선을 다해',
+      '100%': '최대한',
+      '부작용 없음': '부작용을 최소화하기 위해 노력하는',
+    };
+
     forbiddenList.forEach(word => {
       if (filteredContent.includes(word)) {
-        warnings.push(`주의: 금칙어 '${word}'이(가) 포함되어 마스킹(***) 처리되었습니다.`);
-        filteredContent = filteredContent.split(word).join('***');
+        const replacement = replacementMap[word] || '적절한 조치';
+        warnings.push(`주의: 금칙어 '${word}'이(가) 포함되어 문맥에 맞게 대체어('${replacement}')로 치환되었습니다.`);
+        filteredContent = filteredContent.split(word).join(replacement);
       }
     });
   }

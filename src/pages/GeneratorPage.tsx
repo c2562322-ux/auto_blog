@@ -1,13 +1,15 @@
 import { useState, useEffect, useMemo } from 'react';
 import { storage } from '../lib/storage';
 import { useHospitals } from '../hooks/useHospitals';
+import { useExamplePosts } from '../hooks/useExamplePosts';
+import * as examplePostApi from '../lib/examplePostApi';
 import { generateMockPost, createGeneratedPostDraft } from '../lib/generator';
+import { sanitizeFilename, downloadTextFile } from '../lib/utils';
 import type { PromptTemplate, GeneratedPost, GenerationInput, ExamplePost } from '../types';
 
 export function GeneratorPage() {
   const { hospitals, loading: hospitalsLoading, error: hospitalsError } = useHospitals();
   const [promptTemplates, setPromptTemplates] = useState<PromptTemplate[]>([]);
-  const [examplePosts, setExamplePosts] = useState<ExamplePost[]>([]);
   
   // 전체 히스토리 데이터를 유지 (검색/정렬용)
   const [allHistoryPosts, setAllHistoryPosts] = useState<GeneratedPost[]>([]);
@@ -26,6 +28,9 @@ export function GeneratorPage() {
 
   const [keywordInput, setKeywordInput] = useState('');
   const [currentDraft, setCurrentDraft] = useState<GeneratedPost | null>(null);
+  
+  const { examplePosts, loading: examplesLoading, error: examplesError } = useExamplePosts(input.hospitalId || undefined);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // 검색 및 더보기 관련 상태
   const [searchQuery, setSearchQuery] = useState('');
@@ -33,7 +38,6 @@ export function GeneratorPage() {
 
   useEffect(() => {
     setPromptTemplates(storage.getPromptTemplates());
-    setExamplePosts(storage.getExamplePosts());
     loadHistoryData();
   }, []);
 
@@ -62,10 +66,7 @@ export function GeneratorPage() {
     const mockResult = generateMockPost(finalInput, hospitals, examplePosts, promptTemplates);
     const draft = createGeneratedPostDraft(finalInput, mockResult);
     
-    // Warnings alert
-    if (mockResult.warnings.length > 0) {
-      alert('생성 중 경고 발생:\n' + mockResult.warnings.join('\n'));
-    }
+
     
     setCurrentDraft(draft);
   };
@@ -93,30 +94,34 @@ export function GeneratorPage() {
     alert('초안이 저장되었습니다.');
   };
 
-  const handleSaveAsTraining = () => {
+  const handleSaveAsTraining = async () => {
     if (!currentDraft) return;
     if (!currentDraft.editedContent) return alert('수정된 내용이 없습니다.');
 
-    const allExamples = storage.getExamplePosts();
-    const newExample: ExamplePost = {
-      id: 'e_' + Date.now().toString(36) + Math.random().toString(36).substr(2, 5),
-      hospitalId: currentDraft.hospitalId,
-      title: currentDraft.topic || currentDraft.keywords[0] || 'AI 생성글 수정본',
-      content: currentDraft.editedContent,
-      sourceType: 'corrected',
-      styleMemo: 'AI 생성글 수정본 기반 학습자료',
-      createdAt: new Date().toISOString()
-    };
-    
-    allExamples.unshift(newExample);
-    storage.setExamplePosts(allExamples);
-    setExamplePosts(allExamples);
+    setIsSubmitting(true);
+    try {
+      const newExample: ExamplePost = {
+        id: 'e_' + Date.now().toString(36) + Math.random().toString(36).substr(2, 5),
+        hospitalId: currentDraft.hospitalId,
+        title: currentDraft.topic || currentDraft.keywords[0] || 'AI 생성글 수정본',
+        content: currentDraft.editedContent,
+        sourceType: 'corrected',
+        styleMemo: 'AI 생성글 수정본 기반 학습자료',
+        createdAt: new Date().toISOString()
+      };
+      
+      await examplePostApi.createExamplePost(newExample);
 
-    currentDraft.status = 'learned';
-    setCurrentDraft({ ...currentDraft });
-    handleSaveDraft(); // Save the status change in generatedPosts
+      currentDraft.status = 'learned';
+      setCurrentDraft({ ...currentDraft });
+      handleSaveDraft(); // Save the status change in generatedPosts
 
-    alert('수정본이 학습자료로 저장되었습니다.');
+      alert('수정본이 학습자료로 저장되었습니다.');
+    } catch (err: any) {
+      alert(err.message || '저장 중 오류가 발생했습니다.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const loadHistory = (post: GeneratedPost) => {
@@ -293,13 +298,16 @@ export function GeneratorPage() {
           </div>
         </div>
         
-        <div className="mt-6 flex justify-end">
+        <div className="mt-6 flex flex-col items-end gap-2">
+          {!examplesLoading && !examplesError && examplePosts.length === 0 && input.hospitalId && (
+            <p className="text-sm text-orange-600 font-medium">⚠️ 해당 병원의 학습 글이 없습니다. (생성은 가능합니다)</p>
+          )}
           <button 
             onClick={handleGenerate}
-            disabled={hospitals.length === 0}
+            disabled={hospitals.length === 0 || examplesLoading}
             className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-sm transition-colors disabled:opacity-50 disabled:bg-slate-400"
           >
-            블로그 초안 생성 (Mock)
+            {examplesLoading ? '학습 데이터 불러오는 중...' : '블로그 초안 생성 (Mock)'}
           </button>
         </div>
       </div>
@@ -318,18 +326,32 @@ export function GeneratorPage() {
               </button>
               <button 
                 onClick={handleSaveAsTraining}
-                className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-medium rounded-lg shadow-sm transition-colors"
+                disabled={isSubmitting}
+                className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-medium rounded-lg shadow-sm transition-colors disabled:opacity-50"
               >
-                수정본 학습자료로 저장
+                {isSubmitting ? '저장 중...' : '수정본 학습자료로 저장'}
               </button>
             </div>
           </div>
           
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="space-y-2 flex flex-col">
-              <label className="block text-sm font-medium text-slate-700">
-                자동 생성글 원본 (참고용)
-              </label>
+              <div className="flex justify-between items-center">
+                <label className="block text-sm font-medium text-slate-700">
+                  자동 생성글 원본 (참고용)
+                </label>
+                <button
+                  onClick={() => {
+                    const hName = hospitals.find(h => h.id === currentDraft.hospitalId)?.name || '병원';
+                    const fname = sanitizeFilename(`${hName}_${currentDraft.topic || currentDraft.keywords[0] || '안내'}_생성글.txt`);
+                    downloadTextFile(fname, currentDraft.generatedContent);
+                  }}
+                  disabled={!currentDraft.generatedContent}
+                  className="text-xs px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded transition-colors disabled:opacity-50"
+                >
+                  ↓ 생성글 txt 다운로드
+                </button>
+              </div>
               <textarea 
                 className="w-full flex-1 min-h-[500px] p-4 bg-slate-50 border border-slate-200 rounded-lg text-slate-600 outline-none resize-y"
                 readOnly
@@ -341,9 +363,22 @@ export function GeneratorPage() {
                 <label className="block text-sm font-medium text-slate-700">
                   수정본 (직접 편집 가능)
                 </label>
-                <span className="text-sm text-blue-600 font-medium">
-                  {currentDraft.charCountEdited}자 (공백 제외)
-                </span>
+                <div className="flex items-center gap-3">
+                  <span className="text-sm text-blue-600 font-medium">
+                    {currentDraft.charCountEdited}자 (공백 제외)
+                  </span>
+                  <button
+                    onClick={() => {
+                      const hName = hospitals.find(h => h.id === currentDraft.hospitalId)?.name || '병원';
+                      const fname = sanitizeFilename(`${hName}_${currentDraft.topic || currentDraft.keywords[0] || '안내'}_수정본.txt`);
+                      downloadTextFile(fname, currentDraft.editedContent);
+                    }}
+                    disabled={!currentDraft.editedContent}
+                    className="text-xs px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded transition-colors disabled:opacity-50"
+                  >
+                    ↓ 수정본 txt 다운로드
+                  </button>
+                </div>
               </div>
               <textarea 
                 className="w-full flex-1 min-h-[500px] p-4 border border-blue-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none bg-white text-slate-800 resize-y"
