@@ -2,14 +2,16 @@ export interface Hospital {
   id: string;
   name: string;
   specialty: string;
-  location: string;
-  phone: string;
-  hours: string;
   doctorName: string;
-  memo: string;
+  treatments: string;
   fixedRules: string;
   forbiddenWords: string;
   createdAt: string;
+  updatedAt: string;
+  location?: string;
+  phone?: string;
+  hours?: string;
+  memo?: string;
 }
 
 export interface ExamplePost {
@@ -17,7 +19,20 @@ export interface ExamplePost {
   hospitalId: string;
   title: string;
   content: string;
+  sourceType: 'original' | 'corrected';
+  styleMemo?: string;
   createdAt: string;
+}
+
+export interface PromptTemplate {
+  id: string;
+  name: string;
+  description: string;
+  content: string;
+  category: 'common' | 'hospital' | 'pattern' | 'style';
+  isDefault: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface Topic {
@@ -34,16 +49,36 @@ export interface Topic {
 export interface GeneratedPost {
   id: string;
   hospitalId: string;
-  topicId?: string;
-  topic: string;
+  promptTemplateId?: string;
+  topic?: string;
   pattern: 'info' | 'doctor';
-  length: 'short' | 'medium' | 'long';
-  seoKeywords: string;
-  content: string;
-  charCount: number;
+  keywords: string[];
+  targetLength?: string;
+  writingTone?: string;
+  useQuote?: boolean;
+  extraPrompt?: string;
+  generatedContent: string;
+  editedContent: string;
+  charCountGenerated: number;
+  charCountEdited: number;
+  version: number;
+  status: 'draft' | 'edited' | 'learned' | 'published';
   statusWritten: boolean;
   statusReviewed: boolean;
   statusPublished: boolean;
   publishMemo: string;
   createdAt: string;
+  updatedAt: string;
+}
+
+export interface GenerationInput {
+  hospitalId: string;
+  pattern: 'info' | 'doctor';
+  keywords: string[];
+  topic?: string;
+  targetLength?: string;
+  promptTemplateId?: string;
+  writingTone?: string;
+  useQuote?: boolean;
+  extraPrompt?: string;
 }
