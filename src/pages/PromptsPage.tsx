@@ -1,48 +1,37 @@
-import { useState, useEffect, useMemo } from 'react';
-import { storage } from '../lib/storage';
+import { useState, useMemo } from 'react';
+import { useHospitals } from '../hooks/useHospitals';
+import * as hospitalApi from '../lib/hospitalApi';
 import type { Hospital } from '../types';
 
 type FilterType = 'all' | 'filled' | 'empty';
 
 export function PromptsPage() {
-  const [hospitals, setHospitals] = useState<Hospital[]>([]);
+  const { hospitals, loading: hospitalsLoading, error: hospitalsError, refetch } = useHospitals();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [currentPrompt, setCurrentPrompt] = useState<string>('');
   
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<FilterType>('all');
-
-  useEffect(() => {
-    loadHospitals();
-  }, []);
-
-  const loadHospitals = () => {
-    setHospitals(storage.getHospitals());
-  };
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSelect = (hospital: Hospital) => {
     setSelectedId(hospital.id);
     setCurrentPrompt(hospital.hospitalPrompt || '');
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!selectedId) return;
     
-    const now = new Date().toISOString();
-    const updatedList = hospitals.map(h => {
-      if (h.id === selectedId) {
-        return {
-          ...h,
-          hospitalPrompt: currentPrompt,
-          updatedAt: now,
-        };
-      }
-      return h;
-    });
-
-    storage.setHospitals(updatedList);
-    setHospitals(updatedList);
-    alert('병원 전용 프롬프트가 저장되었습니다.');
+    setIsSubmitting(true);
+    try {
+      await hospitalApi.updateHospital(selectedId, { hospitalPrompt: currentPrompt });
+      await refetch();
+      alert('병원 전용 프롬프트가 저장되었습니다.');
+    } catch (err: any) {
+      alert(err.message || '저장 중 오류가 발생했습니다.');
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const filteredHospitals = useMemo(() => {
@@ -112,9 +101,17 @@ export function PromptsPage() {
           </div>
           
           <div className="flex-1 overflow-y-auto space-y-3 pr-1">
-            {filteredHospitals.length === 0 ? (
+            {hospitalsLoading ? (
+              <div className="p-4 text-center text-slate-500 bg-slate-50 rounded-lg">
+                불러오는 중...
+              </div>
+            ) : hospitalsError ? (
+              <div className="p-4 text-center text-red-500 bg-red-50 rounded-lg border border-dashed border-red-200">
+                {hospitalsError}
+              </div>
+            ) : filteredHospitals.length === 0 ? (
               <div className="p-4 text-center text-slate-500 bg-slate-50 rounded-lg border border-dashed border-slate-300">
-                조건에 맞는 병원이 없습니다.
+                {searchQuery || filterType !== 'all' ? '조건에 맞는 병원이 없습니다.' : '등록된 병원이 없습니다.'}
               </div>
             ) : (
               filteredHospitals.map(hospital => {
@@ -170,9 +167,10 @@ export function PromptsPage() {
               </div>
               <button 
                 onClick={handleSave}
-                className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-sm transition-colors"
+                disabled={isSubmitting}
+                className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-sm transition-colors disabled:opacity-50"
               >
-                저장하기
+                {isSubmitting ? '저장 중...' : '저장하기'}
               </button>
             </div>
 

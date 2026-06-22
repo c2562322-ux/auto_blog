@@ -1,11 +1,12 @@
 import { useState, useEffect, useMemo } from 'react';
 import { storage } from '../lib/storage';
-import type { GeneratedPost, Hospital, ExamplePost } from '../types';
+import { useHospitals } from '../hooks/useHospitals';
+import type { GeneratedPost, ExamplePost } from '../types';
 
 type StatusFilter = 'all' | 'draft' | 'edited' | 'learned' | 'published';
 
 export function HistoryPage() {
-  const [hospitals, setHospitals] = useState<Hospital[]>([]);
+  const { hospitals, loading: hospitalsLoading, error: hospitalsError } = useHospitals();
   const [posts, setPosts] = useState<GeneratedPost[]>([]);
   
   // Detail View State
@@ -20,7 +21,6 @@ export function HistoryPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
 
   useEffect(() => {
-    setHospitals(storage.getHospitals());
     loadPosts();
   }, []);
 
@@ -184,11 +184,16 @@ export function HistoryPage() {
               
               <div className="flex gap-2">
                 <select 
-                  className="w-1/2 p-2 text-sm border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none"
+                  className="w-1/2 p-2 text-sm border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none disabled:bg-slate-100 disabled:text-slate-400"
                   value={hospitalFilter}
                   onChange={e => setHospitalFilter(e.target.value)}
+                  disabled={hospitalsLoading || !!hospitalsError || hospitals.length === 0}
                 >
-                  <option value="all">모든 병원</option>
+                  <option value="all">
+                    {hospitalsLoading ? '병원 목록 불러오는 중...' : 
+                     hospitalsError ? '병원 목록 오류' :
+                     hospitals.length === 0 ? '등록된 병원이 없습니다' : '모든 병원'}
+                  </option>
                   {hospitals.map(h => <option key={h.id} value={h.id}>{h.name}</option>)}
                 </select>
                 
@@ -227,7 +232,7 @@ export function HistoryPage() {
                   >
                     <div className="flex justify-between items-start">
                       <h3 className={`font-bold text-sm line-clamp-1 pr-6 ${isSelected ? 'text-blue-700' : 'text-slate-800'}`}>
-                        {hospital?.name || '알 수 없는 병원'}
+                        {hospital?.name || '미등록 병원'}
                       </h3>
                       <span className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded font-bold uppercase ${
                         post.status === 'published' ? 'bg-green-100 text-green-700' :

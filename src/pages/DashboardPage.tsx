@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { storage } from '../lib/storage';
-import type { Hospital, ExamplePost, GeneratedPost } from '../types';
+import { useHospitals } from '../hooks/useHospitals';
+import type { ExamplePost, GeneratedPost } from '../types';
 import { StatCard } from '../components/StatCard';
 
 // 안전한 날짜 파싱 유틸리티
@@ -12,12 +13,11 @@ const formatDate = (dateStr: string | undefined | null) => {
 };
 
 export function DashboardPage() {
-  const [hospitals, setHospitals] = useState<Hospital[]>([]);
+  const { hospitals, loading: hospitalsLoading, error: hospitalsError } = useHospitals();
   const [examplePosts, setExamplePosts] = useState<ExamplePost[]>([]);
   const [generatedPosts, setGeneratedPosts] = useState<GeneratedPost[]>([]);
 
   useEffect(() => {
-    setHospitals(storage.getHospitals());
     setExamplePosts(storage.getExamplePosts());
     setGeneratedPosts(storage.getGeneratedPosts());
   }, []);
@@ -141,8 +141,10 @@ export function DashboardPage() {
 
       {/* 3. 병원별 현황 테이블 */}
       <section className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div className="p-5 border-b border-slate-200 bg-slate-50">
+        <div className="p-5 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
           <h2 className="text-lg font-bold text-slate-800">병원별 업무 현황</h2>
+          {hospitalsLoading && <span className="text-sm text-slate-500">병원 목록 불러오는 중...</span>}
+          {hospitalsError && <span className="text-sm text-red-500">병원 목록 오류</span>}
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm text-slate-600">
@@ -204,7 +206,7 @@ export function DashboardPage() {
             ) : (
               <ul className="divide-y divide-slate-100">
                 {pendingPosts.map(post => {
-                  const hName = hospitals.find(h => h.id === post.hospitalId)?.name || '알 수 없음';
+                  const hName = hospitals.find(h => h.id === post.hospitalId)?.name || '미등록 병원';
                   return (
                     <li key={post.id} className="p-4 hover:bg-slate-50 transition-colors">
                       <div className="flex justify-between items-start mb-2">
@@ -243,7 +245,7 @@ export function DashboardPage() {
             ) : (
               <ul className="divide-y divide-slate-100">
                 {recentPosts.map(post => {
-                  const hName = hospitals.find(h => h.id === post.hospitalId)?.name || '알 수 없음';
+                  const hName = hospitals.find(h => h.id === post.hospitalId)?.name || '미등록 병원';
                   return (
                     <li key={post.id} className="p-4 hover:bg-slate-50 transition-colors">
                       <div className="flex justify-between items-start mb-2">

@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { storage } from '../lib/storage';
-import type { Hospital, GeneratedPost } from '../types';
+import { useHospitals } from '../hooks/useHospitals';
+import type { GeneratedPost } from '../types';
 
 export function PublishPage() {
+  const { hospitals, loading: hospitalsLoading, error: hospitalsError } = useHospitals();
   const [posts, setPosts] = useState<GeneratedPost[]>([]);
-  const [hospitals, setHospitals] = useState<Hospital[]>([]);
   
   // 필터 및 검색 상태
   const [selectedHospitalId, setSelectedHospitalId] = useState<string>('all');
@@ -22,9 +23,6 @@ export function PublishPage() {
   }, []);
 
   const loadData = () => {
-    const loadedHospitals = storage.getHospitals();
-    setHospitals(loadedHospitals);
-    
     // Sort by updated/created newest first
     const loadedPosts = storage.getGeneratedPosts().sort((a, b) => {
       const timeA = new Date(a.updatedAt || a.createdAt).getTime() || 0;
@@ -176,11 +174,16 @@ export function PublishPage() {
         <div className="p-4 border-b border-slate-200 flex flex-col md:flex-row gap-4 items-center justify-between bg-slate-50 rounded-t-xl">
           <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto">
             <select
-              className="p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none text-sm w-full sm:w-48"
+              className="p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none text-sm w-full sm:w-48 disabled:bg-slate-100 disabled:text-slate-400"
               value={selectedHospitalId}
               onChange={e => setSelectedHospitalId(e.target.value)}
+              disabled={hospitalsLoading || !!hospitalsError || hospitals.length === 0}
             >
-              <option value="all">모든 병원</option>
+              <option value="all">
+                {hospitalsLoading ? '병원 목록 불러오는 중...' : 
+                 hospitalsError ? '병원 목록 오류' :
+                 hospitals.length === 0 ? '등록된 병원이 없습니다' : '모든 병원'}
+              </option>
               {hospitals.map(h => <option key={h.id} value={h.id}>{h.name}</option>)}
             </select>
             <select
@@ -242,7 +245,7 @@ export function PublishPage() {
                       <tr className={`border-b border-slate-100 hover:bg-slate-50 transition-colors ${post.statusPublished ? 'bg-green-50/30' : ''}`}>
                         <td className="p-4 text-xs text-slate-500">{dateStr}</td>
                         <td className="p-4">
-                          <div className="font-bold text-slate-800">{hospital?.name || '알 수 없음'}</div>
+                          <div className="font-bold text-slate-800">{hospital?.name || '미등록 병원'}</div>
                           <div className={`mt-1 inline-flex px-2 py-0.5 text-[10px] font-semibold rounded-full ${
                             post.status === 'published' ? 'bg-green-100 text-green-700' :
                             post.status === 'learned' ? 'bg-teal-100 text-teal-700' :

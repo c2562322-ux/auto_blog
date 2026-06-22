@@ -1,10 +1,11 @@
 import { useState, useEffect, useMemo } from 'react';
 import { storage } from '../lib/storage';
+import { useHospitals } from '../hooks/useHospitals';
 import { generateMockPost, createGeneratedPostDraft } from '../lib/generator';
-import type { Hospital, PromptTemplate, GeneratedPost, GenerationInput, ExamplePost } from '../types';
+import type { PromptTemplate, GeneratedPost, GenerationInput, ExamplePost } from '../types';
 
 export function GeneratorPage() {
-  const [hospitals, setHospitals] = useState<Hospital[]>([]);
+  const { hospitals, loading: hospitalsLoading, error: hospitalsError } = useHospitals();
   const [promptTemplates, setPromptTemplates] = useState<PromptTemplate[]>([]);
   const [examplePosts, setExamplePosts] = useState<ExamplePost[]>([]);
   
@@ -31,7 +32,6 @@ export function GeneratorPage() {
   const [displayLimit, setDisplayLimit] = useState(5);
 
   useEffect(() => {
-    setHospitals(storage.getHospitals());
     setPromptTemplates(storage.getPromptTemplates());
     setExamplePosts(storage.getExamplePosts());
     loadHistoryData();
@@ -177,11 +177,16 @@ export function GeneratorPage() {
           <div className="space-y-2">
             <label className="block text-sm font-medium text-slate-700">병원 선택 <span className="text-red-500">*</span></label>
             <select 
-              className="w-full p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none"
+              className="w-full p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none disabled:bg-slate-100 disabled:text-slate-400"
               value={input.hospitalId}
               onChange={e => setInput({...input, hospitalId: e.target.value})}
+              disabled={hospitalsLoading || !!hospitalsError || hospitals.length === 0}
             >
-              <option value="">병원을 선택하세요</option>
+              <option value="">
+                {hospitalsLoading ? '병원 목록 불러오는 중...' : 
+                 hospitalsError ? '병원 목록 오류' :
+                 hospitals.length === 0 ? '등록된 병원이 없습니다' : '병원을 선택하세요'}
+              </option>
               {hospitals.map(h => <option key={h.id} value={h.id}>{h.name}</option>)}
             </select>
           </div>
@@ -291,7 +296,8 @@ export function GeneratorPage() {
         <div className="mt-6 flex justify-end">
           <button 
             onClick={handleGenerate}
-            className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-sm transition-colors"
+            disabled={hospitals.length === 0}
+            className="px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg shadow-sm transition-colors disabled:opacity-50 disabled:bg-slate-400"
           >
             블로그 초안 생성 (Mock)
           </button>

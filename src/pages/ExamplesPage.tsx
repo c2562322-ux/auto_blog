@@ -1,9 +1,10 @@
 import { useState, useEffect, useMemo } from 'react';
 import { storage } from '../lib/storage';
-import type { Hospital, ExamplePost } from '../types';
+import { useHospitals } from '../hooks/useHospitals';
+import type { ExamplePost } from '../types';
 
 export function ExamplesPage() {
-  const [hospitals, setHospitals] = useState<Hospital[]>([]);
+  const { hospitals, loading: hospitalsLoading, error: hospitalsError } = useHospitals();
   const [selectedHospitalId, setSelectedHospitalId] = useState<string>('');
   const [examples, setExamples] = useState<ExamplePost[]>([]);
 
@@ -18,7 +19,6 @@ export function ExamplesPage() {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
 
   useEffect(() => {
-    setHospitals(storage.getHospitals());
     setExamples(storage.getExamplePosts());
   }, []);
 
@@ -123,11 +123,16 @@ export function ExamplesPage() {
         <div className="w-full md:w-1/2">
           <label className="block text-sm font-medium text-slate-700 mb-2">병원 선택 (학습자료 열람 및 등록 대상)</label>
           <select 
-            className="w-full p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none font-medium"
+            className="w-full p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none font-medium disabled:bg-slate-100 disabled:text-slate-400"
             value={selectedHospitalId}
             onChange={handleSelectHospital}
+            disabled={hospitalsLoading || !!hospitalsError || hospitals.length === 0}
           >
-            <option value="">병원을 선택하세요</option>
+            <option value="">
+              {hospitalsLoading ? '병원 목록 불러오는 중...' : 
+               hospitalsError ? '병원 목록 오류' :
+               hospitals.length === 0 ? '등록된 병원이 없습니다' : '병원을 선택하세요'}
+            </option>
             {hospitals.map(h => (
               <option key={h.id} value={h.id}>{h.name}</option>
             ))}
