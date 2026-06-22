@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { storage } from '../lib/storage';
 import type { Hospital, GeneratedPost } from '../types';
 
