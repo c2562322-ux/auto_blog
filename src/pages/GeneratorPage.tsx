@@ -344,7 +344,7 @@ export function GeneratorPage() {
                 checked={input.useQuote}
                 onChange={e => setInput({...input, useQuote: e.target.checked})}
               />
-              <span className="text-sm font-medium text-slate-700">제목 아래 인용구 포함하기</span>
+              <span className="text-sm font-medium text-slate-700">인용구 포함</span>
             </label>
           </div>
 
