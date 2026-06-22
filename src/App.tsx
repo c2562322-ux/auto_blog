@@ -3,6 +3,7 @@ import { Layout } from './components/Layout';
 import { StatCard } from './components/StatCard';
 import { GeneratorPage } from './pages/GeneratorPage';
 import { HospitalsPage } from './pages/HospitalsPage';
+import { ExamplesPage } from './pages/ExamplesPage';
 
 const PAGE_TITLES: Record<string, string> = {
   dashboard: '대시보드',
@@ -37,6 +38,8 @@ function App() {
         return <GeneratorPage />;
       case 'hospitals':
         return <HospitalsPage />;
+      case 'examples':
+        return <ExamplesPage />;
       default:
         // 선택된 페이지의 Placeholder 렌더링
         return (
