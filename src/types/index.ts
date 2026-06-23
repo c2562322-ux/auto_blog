@@ -83,4 +83,5 @@ export interface GenerationInput {
   writingTone?: string;
   useQuote?: boolean;
   extraPrompt?: string;
+  imageCount?: number | null;
 }

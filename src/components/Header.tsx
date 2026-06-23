@@ -25,7 +25,7 @@ export function Header({ title }: HeaderProps) {
   };
 
   return (
-    <header className="bg-white border-b border-slate-200 px-8 py-4 flex items-center justify-between">
+    <header className="shrink-0 z-10 bg-white border-b border-slate-200 px-4 sm:px-8 py-4 flex items-center justify-between">
       <h2 className="text-xl font-semibold text-slate-800">{title}</h2>
       <div className="flex items-center gap-4">
         {userEmail ? (

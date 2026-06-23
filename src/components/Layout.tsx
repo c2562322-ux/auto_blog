@@ -11,11 +11,11 @@ interface LayoutProps {
 
 export function Layout({ currentPage, onNavigate, pageTitle, children }: LayoutProps) {
   return (
-    <div className="flex min-h-screen bg-slate-50">
+    <div className="flex h-screen overflow-hidden bg-slate-50">
       <Sidebar currentPage={currentPage} onNavigate={onNavigate} />
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 h-screen">
         <Header title={pageTitle} />
-        <main className="flex-1 p-8 overflow-auto">
+        <main className="flex-1 p-4 sm:p-8 overflow-y-auto overflow-x-hidden">
           {children}
         </main>
       </div>
