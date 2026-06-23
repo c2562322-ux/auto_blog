@@ -31,124 +31,114 @@ function inferTopicFromKeywords(topic: string, keywords: string[], hospitalName:
   return inferred || primaryKeyword;
 }
 
-function selectStyleExamples(examplePosts: any[]) {
-  if (!examplePosts || examplePosts.length === 0) {
-    return { selected: [], correctedCount: 0 };
+interface ReferenceTemplate {
+  photoCount: number;
+  photoSequence: number[];
+  quote2Count: number;
+  quote2Texts: string[];
+  hasTopQuote: boolean;
+  hasThumbnail: boolean;
+  hasMapHidden: boolean;
+  hasMap: boolean;
+  hashtagPattern: string;
+  introParagraphCount: number;
+  endingParagraphCount: number;
+  blockOrder: string[];
+}
+
+function selectTemplateSource(examplePosts: any[], topic: string, keywords: string[]): any {
+  if (!examplePosts || examplePosts.length === 0) return null;
+
+  const getSourceType = (p: any) => p.sourceType ?? p.source_type ?? 'original';
+  const getScore = (p: any) => {
+    let score = 0;
+    if (getSourceType(p) === 'corrected') score += 30;
+    
+    const text = (p.title || '') + ' ' + (p.content || '');
+    if (topic && text.includes(topic)) score += 20;
+    if (keywords.length > 0 && keywords.some((k: string) => text.includes(k))) score += 20;
+
+    const content = p.content || '';
+    const photos = content.match(/사진[0-9]+/g);
+    if (photos && photos.length >= 4) score += 15;
+    
+    const quotes2 = content.match(/인용구2\)/g);
+    if (quotes2 && quotes2.length >= 2) score += 15;
+
+    if (content.includes('<지도>')) score += 5;
+    if (content.includes('#')) score += 5;
+
+    return score;
+  };
+
+  const scored = examplePosts.map(p => ({ post: p, score: getScore(p) }));
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0].post;
+}
+
+function extractReferenceTemplate(post: any): ReferenceTemplate {
+  const content = post?.content || '';
+  const lines = content.split('\n').map((l: string) => l.trim()).filter((l: string) => l.length > 0);
+  
+  const photoMatches = content.match(/사진([0-9]+)/g) || [];
+  const photoSequence = photoMatches.map((m: string) => parseInt(m.replace('사진', ''), 10));
+  const photoCount = photoSequence.length;
+
+  const quote2Lines = lines.filter((l: string) => l.includes('인용구2)'));
+  const quote2Texts = quote2Lines.map((l: string) => l.replace(/.*인용구2\)\s*/, '').trim());
+  const quote2Count = quote2Texts.length;
+
+  const hasTopQuote = lines.some((l: string) => l.includes('<인용구>'));
+  const hasThumbnail = lines.some((l: string) => l.includes('썸네일'));
+  const hasMapHidden = lines.some((l: string) => l.includes('<지도 및 의료법 히든>'));
+  const hasMap = lines.some((l: string) => l.includes('<지도>'));
+  
+  const hashtagPatternMatch = lines.find((l: string) => l.includes('#'));
+  const hashtagPattern = hashtagPatternMatch || '';
+
+  let introCount = 2;
+  let endingCount = 2;
+  const firstPhotoIndex = lines.findIndex((l: string) => l.match(/^사진[0-9]+/));
+  if (firstPhotoIndex > 0) {
+    const intros = lines.slice(0, firstPhotoIndex).filter((l: string) => !l.includes('썸네일') && !l.includes('<인용구>') && !l.includes('제목:') && !l.includes('사진') && !l.match(/^[0-9]+[\.\)]/));
+    if (intros.length > 0) introCount = intros.length;
+  }
+  const lastPhotoIndex = lines.findLastIndex((l: string) => l.match(/^사진[0-9]+/));
+  if (lastPhotoIndex > 0 && lastPhotoIndex < lines.length - 1) {
+    const endings = lines.slice(lastPhotoIndex + 1).filter((l: string) => !l.includes('<지도') && !l.includes('#'));
+    if (endings.length > 0) endingCount = endings.length;
   }
 
-  const getSourceType = (post: any) => post.sourceType ?? post.source_type ?? 'original';
-  const corrected = examplePosts.filter(p => getSourceType(p) === 'corrected');
-  const original = examplePosts.filter(p => getSourceType(p) !== 'corrected');
-
-  const selectedCorrected = corrected.slice(0, 5);
-  const remainingSlots = 10 - selectedCorrected.length;
-  const selectedOriginal = original.slice(0, remainingSlots);
-
   return {
-    selected: [...selectedCorrected, ...selectedOriginal],
-    correctedCount: selectedCorrected.length
+    photoCount,
+    photoSequence,
+    quote2Count,
+    quote2Texts,
+    hasTopQuote,
+    hasThumbnail,
+    hasMapHidden,
+    hasMap,
+    hashtagPattern,
+    introParagraphCount: Math.min(Math.max(introCount, 1), 4),
+    endingParagraphCount: Math.min(Math.max(endingCount, 1), 4),
+    blockOrder: []
   };
 }
 
-function buildStructuredSample(ex: any): string {
-  const text = ex.content || '';
-  const lines = text.split('\n').map((l: string) => l.trim()).filter((l: string) => l.length > 0);
-  if (lines.length === 0) return '';
-
-  const title = lines[0];
-  const quote = lines.find((l: string) => l.includes('<인용구>')) || '';
-  const thumbnail = lines.find((l: string) => l.includes('썸네일')) || '';
-  const photos = lines.filter((l: string) => l.match(/^사진[0-9]+/));
-  const subtitles = lines.filter((l: string) => l.includes('인용구2)') || (l.length > 2 && l.length < 40 && l.match(/^[0-9]+[\.\)]|^\-|^[가-힣]+:/)));
-  const mapHidden = lines.find((l: string) => l.includes('<지도 및 의료법 히든>')) || '';
-  const map = lines.find((l: string) => l.includes('<지도>')) || '';
-  const tags = lines.find((l: string) => l.includes('#')) || '';
-
-  let intro = '';
-  for (let i = 1; i < lines.length; i++) {
-    if (!lines[i].includes('썸네일') && !lines[i].includes('<인용구>') && !lines[i].match(/^사진/)) {
-      intro = lines[i].substring(0, 100) + '...';
-      break;
-    }
-  }
-
-  const sampleArray = [
-    '[구조 요약 샘플]',
-    '첫 줄 제목: ' + title,
-    quote ? '인용구 라인: ' + quote : '',
-    thumbnail ? '썸네일 라인: ' + thumbnail : '',
-    photos.length > 0 ? '사진 배치 패턴: ' + photos.join(', ') : '',
-    subtitles.length > 0 ? '소제목 구조:\n - ' + subtitles.slice(0, 5).join('\n - ') : '',
-    mapHidden ? '마무리: ' + mapHidden : '',
-    map ? '지도: ' + map : '',
-    tags ? '해시태그: ' + tags : '',
-    intro ? '도입부 문단 예시: ' + intro : ''
-  ];
-
-  return sampleArray.filter(Boolean).join('\n') + '\n';
-}
-
-function buildStyleProfile(examples: any[]): string {
-  if (examples.length === 0) return "분석할 데이터가 없습니다.";
-
-  let totalPhotos = 0;
-  let totalQuotes2 = 0;
-  let totalParagraphs = 0;
-
-  examples.forEach(ex => {
-    const text = ex.content || '';
-    const photos = text.match(/사진[0-9]+/g);
-    if (photos) totalPhotos += photos.length;
-    
-    const quotes2 = text.match(/인용구2\)/g);
-    if (quotes2) totalQuotes2 += quotes2.length;
-    
-    const paragraphs = text.split(/\n\s*\n/).filter((p: string) => p.trim().length > 0);
-    totalParagraphs += paragraphs.length;
-  });
-
-  const avgPhotos = Math.max(1, Math.round(totalPhotos / examples.length));
-  const avgQuotes2 = Math.max(1, Math.round(totalQuotes2 / examples.length));
-  const avgParagraphs = Math.max(1, Math.round(totalParagraphs / examples.length));
-
-  return [
-    '1. 전체 뼈대 분석: 썸네일, 사진 평균 ' + avgPhotos + '개, 인용구2) 소제목 평균 ' + avgQuotes2 + '개, <지도>, 해시태그 포함',
-    '2. 문단 호흡 분석: 전체 약 ' + avgParagraphs + '개 문단. 섹션별로 2~3개 문단이 밀도 있게 배치됨.',
-    '3. 자주 나오는 흐름: 상황 설명 및 공감 → 문제 제기 및 필요성 → 주요 증상 및 특징 → 검사/관리 방법 → 점검 권유',
-    '4. 문체 특징: 부드러운 설명체(~데요, ~습니다) 위주로 전개됨.'
-  ].join('\n');
-}
-
-function buildStyleSamples(examples: any[]): string {
-  if (examples.length === 0) return "";
-  
-  let sampleText = [
-    '',
-    '[제공된 원고 구조 요약 샘플]',
-    '아래 샘플들의 "업로드 구조, 문단 호흡, 제목 방식, 사진 배치, 마무리 흐름"을 새 주제에 맞게 재현하세요.',
-    '(※ 주의: 문장을 그대로 베끼지 마세요.)',
-    ''
-  ].join('\n');
-  
-  const getSourceType = (post: any) => post.sourceType ?? post.source_type ?? 'original';
-
-  let fullTextCount = 0;
-  examples.forEach((ex, idx) => {
-    const type = getSourceType(ex);
-    sampleText += '--- 샘플 ' + (idx + 1) + ' (' + type + ') ---\n';
-    if (ex.title) sampleText += '(참고) 원본 제목: ' + ex.title + '\n';
-    
-    if (type === 'corrected' && fullTextCount < 2 && ex.content) {
-      sampleText += '[본문 일부 원문]\n';
-      sampleText += ex.content.substring(0, 2500) + '...\n';
-      fullTextCount++;
-    } else {
-      sampleText += buildStructuredSample(ex) + '\n';
-    }
-  });
-
-  return sampleText;
-}
+const DEFAULT_REFERENCE_TEMPLATE: ReferenceTemplate = {
+  photoCount: 6,
+  photoSequence: [1, 2, 3, 4, 5, 6],
+  quote2Count: 3,
+  quote2Texts: [],
+  hasTopQuote: true,
+  hasThumbnail: true,
+  hasMapHidden: true,
+  hasMap: true,
+  hashtagPattern: '#',
+  introParagraphCount: 2,
+  endingParagraphCount: 2,
+  blockOrder: []
+};
 
 function extractJsonFromString(content: string): any {
   let cleaned = content.replace(/```json/gi, '').replace(/```/g, '').trim();
@@ -205,97 +195,9 @@ async function repairGeneratedJSON(originalContent: string, apiKey: string, maxT
   return repaired.trim() || originalContent;
 }
 
-async function patchMissingParagraphs(apiKey: string, sectionType: string, sectionContext: string, currentCount: number, maxTokens: number): Promise<string[]> {
-  const needed = 2 - currentCount;
-  if (needed <= 0) return [];
+// Removed patchMissingParagraphs and verifyAndPatchJson as they are deprecated
 
-  const prompt = [
-    '[부분 문단 추가 작성 지시서]',
-    `현재 블로그 원고의 "${sectionType}" 부분이 부족합니다.`,
-    `문맥("${sectionContext}")에 자연스럽게 이어지는 추가 문단을 ${needed}개 작성하세요.`,
-    '단, "이번 글에서는", "알아보겠습니다", "중요합니다", "필수적입니다", "마무리하자면" 같은 금지표현은 쓰지 말고 부드럽게 설명하세요.',
-    '반환 형식은 설명 없는 순수 JSON 문자열 배열입니다. 예시: ["문단 A", "문단 B"]'
-  ].join('\n');
-  
-  const requestBody = {
-    model: OPENAI_MODEL,
-    instructions: prompt,
-    input: "부족한 문단 보충",
-    temperature: 0.7,
-    max_output_tokens: maxTokens,
-  };
-
-  const response = await fetch(OPENAI_API_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
-    body: JSON.stringify(requestBody),
-  });
-
-  if (!response.ok) return [];
-
-  const data = await response.json();
-  let text = '';
-  if (typeof data.output_text === 'string') text = data.output_text;
-  else if (Array.isArray(data.output)) {
-    const msgItem = data.output.find((item: any) => item.type === 'message');
-    if (msgItem && Array.isArray(msgItem.content)) {
-      const textContent = msgItem.content.find((c: any) => c.type === 'output_text' || c.text);
-      if (textContent) text = textContent.text || textContent.output_text;
-    }
-  }
-
-  text = text.replace(/```json/gi, '').replace(/```/g, '').trim();
-  const firstBracket = text.indexOf('[');
-  const lastBracket = text.lastIndexOf(']');
-  if (firstBracket !== -1 && lastBracket !== -1) {
-    try {
-      return JSON.parse(text.substring(firstBracket, lastBracket + 1));
-    } catch(e) {
-      return [];
-    }
-  }
-  return [];
-}
-
-async function verifyAndPatchJson(json: any, apiKey: string, maxTokens: number): Promise<{ json: any, patchUsed: boolean }> {
-  let patchUsed = false;
-  
-  if (!Array.isArray(json.intro)) json.intro = [];
-  if (json.intro.length < 2) {
-    const additions = await patchMissingParagraphs(apiKey, '도입부', '주제 첫 시작과 공감대 형성', json.intro.length, maxTokens);
-    json.intro.push(...additions);
-    patchUsed = true;
-  }
-
-  if (!Array.isArray(json.preSection)) json.preSection = [];
-  if (json.preSection.length < 2) {
-    const additions = await patchMissingParagraphs(apiKey, '문제 인식', '도입부에서 이어진 본론 제기', json.preSection.length, maxTokens);
-    json.preSection.push(...additions);
-    patchUsed = true;
-  }
-
-  if (!Array.isArray(json.conclusion)) json.conclusion = [];
-  if (json.conclusion.length < 2) {
-    const additions = await patchMissingParagraphs(apiKey, '마무리', '점검 권유 및 마무리 흐름', json.conclusion.length, maxTokens);
-    json.conclusion.push(...additions);
-    patchUsed = true;
-  }
-
-  if (!Array.isArray(json.sections)) json.sections = [];
-  for (const sec of json.sections) {
-    if (!Array.isArray(sec.paragraphs)) sec.paragraphs = [];
-    if (sec.paragraphs.length < 2) {
-      const context = `소제목: ${sec.quote}`;
-      const additions = await patchMissingParagraphs(apiKey, `본문 섹션(${sec.quote})`, context, sec.paragraphs.length, maxTokens);
-      sec.paragraphs.push(...additions);
-      patchUsed = true;
-    }
-  }
-
-  return { json, patchUsed };
-}
-
-function renderBlogTemplateFromSections(json: any, options: { useQuote: boolean, keywords: string[] }): string {
+function renderBlogTemplateFromSections(json: any, options: { useQuote: boolean, keywords: string[] }, refTemplate: ReferenceTemplate): string {
   let result = [];
   
   const intro = Array.isArray(json.intro) ? json.intro : [];
@@ -306,59 +208,53 @@ function renderBlogTemplateFromSections(json: any, options: { useQuote: boolean,
   const safeTitle = (json.title || '').replace(/^제목:\s*/i, '').replace(/,/g, '').replace(/[*#]/g, '');
 
   result.push(safeTitle);
-  if (options.useQuote) result.push('<인용구>' + safeTitle);
-  result.push('썸네일');
+  if (options.useQuote && refTemplate.hasTopQuote) result.push('<인용구>' + safeTitle);
+  if (refTemplate.hasThumbnail) result.push('썸네일');
 
-  if (intro.length > 0) result.push(intro[0]);
-  if (intro.length > 1) result.push(intro[1]);
-
-  result.push('사진1');
-
-  if (pre.length > 0) result.push(pre[0]);
-  if (pre.length > 1) result.push(pre[1]);
-
-  result.push('사진2');
-
-  if (secs.length > 0) {
-    if (options.useQuote) result.push('인용구2) ' + (secs[0].quote || '이상 신호 확인'));
-    const p = secs[0].paragraphs || [];
-    if (p.length > 0) result.push(p[0]);
-    if (p.length > 1) result.push(p[1]);
+  let allParagraphs: string[] = [];
+  allParagraphs.push(...intro);
+  allParagraphs.push(...pre);
+  
+  for (const sec of secs) {
+    if (options.useQuote && sec.quote) {
+      allParagraphs.push('인용구2) ' + sec.quote);
+    }
+    if (Array.isArray(sec.paragraphs)) {
+      allParagraphs.push(...sec.paragraphs);
+    }
   }
-  
-  result.push('사진3');
+  allParagraphs.push(...concl);
 
-  if (secs.length > 1) {
-    if (options.useQuote) result.push('인용구2) ' + (secs[1].quote || '정확한 원인 파악'));
-    const p = secs[1].paragraphs || [];
-    if (p.length > 0) result.push(p[0]);
-    if (p.length > 1) result.push(p[1]);
+  const photoCount = refTemplate.photoCount;
+  
+  if (photoCount <= 0) {
+    result.push(...allParagraphs);
+  } else {
+    // 균등 분배를 시도
+    let paragraphsPerPhoto = Math.max(1, Math.floor(allParagraphs.length / (photoCount + 1)));
+    if (paragraphsPerPhoto < 1) paragraphsPerPhoto = 1;
+
+    let pIdx = 0;
+    for (let i = 1; i <= photoCount; i++) {
+      for (let j = 0; j < paragraphsPerPhoto && pIdx < allParagraphs.length; j++) {
+        result.push(allParagraphs[pIdx++]);
+      }
+      result.push(`사진${i}`);
+    }
+    while (pIdx < allParagraphs.length) {
+      result.push(allParagraphs[pIdx++]);
+    }
   }
-  
-  result.push('사진4');
 
-  if (secs.length > 2) {
-    if (options.useQuote) result.push('인용구2) ' + (secs[2].quote || '체계적인 점검 과정'));
-    const p = secs[2].paragraphs || [];
-    if (p.length > 0) result.push(p[0]);
-    if (p.length > 1) result.push(p[1]);
+  if (refTemplate.hasMapHidden) result.push('<지도 및 의료법 히든>');
+  if (refTemplate.hasMap) result.push('<지도>');
+  
+  if (refTemplate.hashtagPattern) {
+    const defaultTag = options.keywords && options.keywords.length > 0 ? options.keywords[0].replace(/\s/g, '') : '내과';
+    result.push('#' + defaultTag);
   }
 
-  result.push('사진5');
-
-  if (concl.length > 0) result.push(concl[0]);
-  
-  result.push('사진6');
-
-  if (concl.length > 1) result.push(concl[1]);
-
-  result.push('<지도 및 의료법 히든>');
-  result.push('<지도>');
-  
-  const defaultTag = options.keywords && options.keywords.length > 0 ? options.keywords[0].replace(/\s/g, '') : '내과';
-  result.push('#' + defaultTag);
-
-  return result.join('\n\n');
+  return result.map(l => l.replace(/^소제목\)\s*/g, '')).join('\n\n');
 }
 
 // Fallback when JSON completely fails
@@ -501,6 +397,7 @@ function applySafeForbiddenPhraseReplacements(content: string): string {
   sanitized = sanitized.replace(/추천드립니다/g, '권해드립니다');
   sanitized = sanitized.replace(/의료 기관/g, '본원');
   sanitized = sanitized.replace(/의료기관/g, '본원');
+  sanitized = sanitized.replace(/성서 내과/g, '성서내과');
   sanitized = sanitized.replace(/상담을 받아보는 것이 좋습니다/g, '상태를 확인해 보는 것이 좋습니다');
   sanitized = sanitized.replace(/마무리하자면/g, '');
   return sanitized;
@@ -638,7 +535,7 @@ serve(async (req: Request): Promise<Response> => {
     if (profileError || profile?.role !== 'admin') return new Response(JSON.stringify({ error: 'Forbidden. Admin role required.' }), { status: 403, headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' } });
 
     const payload = await req.json();
-    const { hospital, hospitalPrompt, topic, keywords, targetLength, writingTone, extraPrompt, pattern, examplePosts } = payload;
+    const { hospital, hospitalPrompt, topic, keywords, targetLength, writingTone, extraPrompt, pattern, examplePosts, imageCount } = payload;
     const useQuote = payload.useQuote !== false; 
 
     if (!hospital || !keywords || keywords.length === 0) return new Response(JSON.stringify({ error: 'Missing required fields' }), { status: 400, headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' } });
@@ -646,10 +543,33 @@ serve(async (req: Request): Promise<Response> => {
     const openAiApiKey = Deno.env.get('OPENAI_API_KEY');
     if (!openAiApiKey) return new Response(JSON.stringify({ error: 'OPENAI_API_KEY is not set' }), { status: 500, headers: { ...corsHeadersDefault, 'Content-Type': 'application/json' } });
 
-    const { selected: selectedExamples } = selectStyleExamples(examplePosts || []);
-    const styleProfile = buildStyleProfile(selectedExamples);
-    const styleSamples = buildStyleSamples(selectedExamples);
     const inferredTopic = inferTopicFromKeywords(topic, keywords, hospital.name);
+
+    let templateSource = selectTemplateSource(examplePosts || [], inferredTopic, keywords);
+    let refTemplate = templateSource ? extractReferenceTemplate(templateSource) : DEFAULT_REFERENCE_TEMPLATE;
+    
+    if (typeof imageCount === 'number' && imageCount >= 1 && imageCount <= 20) {
+      refTemplate.photoCount = imageCount;
+    }
+
+    let goodCorrectedSamples = '';
+    const getSourceType = (p: any) => p.sourceType ?? p.source_type ?? 'original';
+    const correctedPosts = (examplePosts || []).filter((p: any) => getSourceType(p) === 'corrected');
+    if (correctedPosts.length > 0) {
+      goodCorrectedSamples = '\n[참고글 원본 (주의: 문장/표현 그대로 복사 절대 금지. 구조, 문단 호흡, 사진 사이 문단 길이, 도입 방식, 마무리 톤만 반영할 것)]\n';
+      goodCorrectedSamples += correctedPosts.slice(0, 2).map((p: any, idx: number) => `--- 샘플 ${idx + 1} ---\n${p.content?.substring(0, 2500) || ''}`).join('\n\n');
+    }
+
+    let sectionsSchema = [];
+    let defaultQuote2Texts = refTemplate.quote2Texts && refTemplate.quote2Texts.length > 0 ? refTemplate.quote2Texts : ['이상 신호 확인', '정확한 원인 파악', '체계적인 점검 과정'];
+    const sectionCount = Math.max(1, refTemplate.quote2Count || defaultQuote2Texts.length);
+    
+    for (let i = 0; i < sectionCount; i++) {
+      sectionsSchema.push(`    {
+      "quote": "${defaultQuote2Texts[i] || `인용구2 활용 소제목 ${i+1}`}",
+      "paragraphs": ["해당 섹션 본문 문단 1", "섹션 본문 문단 2"]
+    }`);
+    }
 
     let systemPrompt = [
       '아래 정보와 구조에 맞추어 블로그 업로드용 원고를 생성하세요.',
@@ -659,23 +579,12 @@ serve(async (req: Request): Promise<Response> => {
       '[JSON 스키마]',
       '{',
       '  "title": "원고 제목 (쉼표, 대괄호 금지)",',
-      '  "intro": ["도입부 문단 1", "도입부 문단 2"],',
+      `  "intro": [${Array(refTemplate.introParagraphCount).fill('"도입부 문단"').join(', ')}],`,
       '  "preSection": ["문제 인식 및 공감 문단 1", "문제 인식 문단 2"],',
       '  "sections": [',
-      '    {',
-      '      "quote": "인용구2 활용 소제목 1",',
-      '      "paragraphs": ["해당 섹션 본문 문단 1", "섹션 본문 문단 2"]',
-      '    },',
-      '    {',
-      '      "quote": "인용구2 활용 소제목 2",',
-      '      "paragraphs": ["해당 섹션 본문 문단 1", "섹션 본문 문단 2"]',
-      '    },',
-      '    {',
-      '      "quote": "인용구2 활용 소제목 3",',
-      '      "paragraphs": ["해당 섹션 본문 문단 1", "섹션 본문 문단 2"]',
-      '    }',
+      sectionsSchema.join(',\n'),
       '  ],',
-      '  "conclusion": ["마무리 점검 권유 문단 1", "마무리 문단 2"]',
+      `  "conclusion": [${Array(refTemplate.endingParagraphCount).fill('"마무리 문단"').join(', ')}]`,
       '}',
       '',
       TITLE_RULES,
@@ -687,7 +596,7 @@ serve(async (req: Request): Promise<Response> => {
     
     if (hospitalPrompt) systemPrompt += '\n[최우선 병원별 작성 규칙]\n' + hospitalPrompt + '\n';
     if (hospital.forbiddenWords) systemPrompt += '\n[추가 금칙어 처리 규칙]\n※ 금지 단어: ' + hospital.forbiddenWords + '\n';
-    if (selectedExamples.length > 0) systemPrompt += '\n[제공된 원고 구조 요약 샘플]\n' + styleProfile + '\n';
+    if (goodCorrectedSamples) systemPrompt += '\n' + goodCorrectedSamples + '\n';
     if (writingTone) systemPrompt += '\n- 작성 톤앤매너: ' + writingTone;
     if (pattern) systemPrompt += '\n- 글 작성 패턴: ' + pattern;
     if (extraPrompt) systemPrompt += '\n- 추가 요청사항: ' + extraPrompt;
@@ -701,11 +610,8 @@ serve(async (req: Request): Promise<Response> => {
       inferredTopic,
       '',
       '[포함할 키워드]',
-      keywords.join(', '),
-      targetLength && !isNaN(Number(targetLength)) ? '[목표 글자 수] 약 ' + targetLength + '자 내외' : ''
+      keywords.join(', ')
     ].filter(Boolean).join('\n') + '\n';
-
-    if (selectedExamples.length > 0) userContent += '\n' + styleSamples;
 
     const maxOutputTokens = targetLength && !isNaN(Number(targetLength)) ? Math.max(1000, Number(targetLength) * 3) : 2500;
 
@@ -714,7 +620,6 @@ serve(async (req: Request): Promise<Response> => {
 
     let jsonParseSuccess = false;
     let jsonRepairUsed = false;
-    let sectionPatchUsed = false;
     let fallbackUsed = false;
 
     let parsedJson = extractJsonFromString(generatedContent);
@@ -731,10 +636,7 @@ serve(async (req: Request): Promise<Response> => {
     let finalContent = '';
     
     if (parsedJson) {
-      const patchResult = await verifyAndPatchJson(parsedJson, openAiApiKey, maxOutputTokens);
-      parsedJson = patchResult.json;
-      sectionPatchUsed = patchResult.patchUsed;
-      finalContent = renderBlogTemplateFromSections(parsedJson, { useQuote, keywords });
+      finalContent = renderBlogTemplateFromSections(parsedJson, { useQuote, keywords }, refTemplate);
     } else {
       fallbackUsed = true;
       finalContent = rebuildBlogTemplate(generatedContent, { useQuote, topic: inferredTopic, keywords });
@@ -748,15 +650,18 @@ serve(async (req: Request): Promise<Response> => {
     finalContent = normalizeKoreanCommas(finalContent);
     finalContent = normalizeLineSpacing(finalContent);
 
+    const actualPhotoCount = (finalContent.match(/사진[0-9]+/g) || []).length;
+    const actualQuote2Count = (finalContent.match(/인용구2\)/g) || []).length;
+
     console.log('[Generate Post Log] ' + [
       'json_parse_success: ' + jsonParseSuccess,
       'json_repair_used: ' + jsonRepairUsed,
-      'section_patch_used: ' + sectionPatchUsed,
       'fallback_used: ' + fallbackUsed,
-      'section counts: ' + (parsedJson?.sections?.length || 0),
-      'final char count: ' + countCharsWithoutSpaces(finalContent),
-      'quote2 count: ' + finalContent.split('\n').filter(l => l.startsWith('인용구2)')).length,
-      'photo count: ' + finalContent.split('\n').filter(l => l.match(/^사진\d+$/)).length
+      'expected_photos: ' + refTemplate.photoCount,
+      'actual_photos: ' + actualPhotoCount,
+      'expected_quote2: ' + refTemplate.quote2Count,
+      'actual_quote2: ' + actualQuote2Count,
+      'final char count: ' + countCharsWithoutSpaces(finalContent)
     ].join(', '));
 
     const responsePayload: any = { generatedContent: finalContent };

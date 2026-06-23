@@ -26,6 +26,7 @@ export function GeneratorPage() {
     writingTone: '',
     useQuote: false,
     extraPrompt: '',
+    imageCount: null,
   });
 
   const [keywordInput, setKeywordInput] = useState('');
@@ -59,6 +60,12 @@ export function GeneratorPage() {
 
     const finalInput = { ...input, keywords };
 
+    if (finalInput.imageCount !== null && finalInput.imageCount !== undefined) {
+      if (finalInput.imageCount < 1 || finalInput.imageCount > 20) {
+        return alert('사진 개수는 1에서 20 사이로 입력해주세요.');
+      }
+    }
+
     // Update state to reflect current keywords formatting
     setInput(finalInput);
     setKeywordInput(keywords.join(', '));
@@ -87,6 +94,7 @@ export function GeneratorPage() {
           extraPrompt: finalInput.extraPrompt,
           pattern: finalInput.pattern,
           examplePosts: examplePosts,
+          imageCount: finalInput.imageCount,
         };
 
         const { data, error } = await supabase.functions.invoke('generate-post', {
@@ -197,6 +205,7 @@ export function GeneratorPage() {
       writingTone: post.writingTone || '',
       useQuote: post.useQuote || false,
       extraPrompt: post.extraPrompt || '',
+      imageCount: null,
     });
     setKeywordInput(post.keywords.join(', '));
   };
@@ -305,6 +314,27 @@ export function GeneratorPage() {
                 setInput({...input, targetLength: val === '' ? '' : Number(val)});
               }}
             />
+          </div>
+
+          <div className="space-y-2">
+            <label className="block text-sm font-medium text-slate-700">사진 개수 직접 지정</label>
+            <input 
+              type="number"
+              className="w-full p-2 border border-slate-300 rounded focus:ring-2 focus:ring-blue-500 outline-none"
+              placeholder="비워두면 참고글 기준 자동"
+              value={input.imageCount === null ? '' : input.imageCount}
+              min={1}
+              max={20}
+              onChange={e => {
+                const val = e.target.value;
+                if (val === '') {
+                  setInput({...input, imageCount: null});
+                } else {
+                  setInput({...input, imageCount: Number(val)});
+                }
+              }}
+            />
+            <p className="text-xs text-slate-500 mt-1">상위글 분석 기준을 따르려면 비워두세요. 특정 개수로 맞추려면 숫자만 입력하세요.</p>
           </div>
           
           <div className="space-y-2 lg:col-span-2">
